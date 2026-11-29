@@ -251,3 +251,7 @@ fn print_playbook_human(summary: &PlaybookSummary) {
     println!("{}", "-".repeat(40));
     println!("{}", summary.expected_outcome);
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;

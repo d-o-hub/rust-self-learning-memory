@@ -4,9 +4,14 @@
 //! because the guarantee under test is what survives a process boundary: a
 //! replay has to find the episode another process wrote.
 
-use super::*;
-use crate::adaptive_discovery::dataset::{Plan, Truth};
+use super::{
+    CANDIDATE_WINDOW_FLOOR, CANDIDATE_WINDOW_MULTIPLIER, DiscoveryMemory, RecordState,
+    candidate_window, task_context,
+};
+use crate::adaptive_discovery::dataset::{HistoryAttempt, OutcomeClass, Plan, QueryFamily, Truth};
+use crate::adaptive_discovery::tags::{family_tag, tags_for};
 use do_memory_core::{TaskOutcome, TaskType};
+use uuid::Uuid;
 
 fn plan() -> Plan {
     Plan {

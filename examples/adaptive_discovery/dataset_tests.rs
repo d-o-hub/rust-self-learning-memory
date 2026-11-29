@@ -1,6 +1,9 @@
 //! Validation tests for the fixture dataset and its attempt identities.
 
-use super::*;
+use super::{
+    DATASET_VERSION, Dataset, EvalAttempt, Expectations, HistoryAttempt, OutcomeClass, Plan,
+    QueryFamily, RedactedEndpoint, Truth,
+};
 
 fn plan() -> Plan {
     Plan {

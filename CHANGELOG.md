@@ -143,6 +143,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`do-memory-mcp` dev-dependency and optional `oauth` feature) via `ed25519-dalek`, and
   the crate is never compiled with the AVX-512 backend here, so the exposure was
   theoretical; the bump restores a clean advisory gate.
+- Updated `sha2` from 0.11.2 to 0.11.3 in `Cargo.lock` because 0.11.2 was yanked
+  from crates.io (the version the rust-patch-minor group bump had just picked up),
+  failing the `cargo deny` yanked-crate check in the Security and Supply Chain
+  Security workflows. `sha2` is a direct `do-memory-core` dependency; the fuzz graph
+  resolves 0.11.0 and is unaffected.
 
 ## [0.1.50] - 2026-11-15
 

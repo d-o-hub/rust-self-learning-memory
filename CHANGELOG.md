@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `verify`, so the decision fingerprint and the completed evidence counts have to
   survive a replay.
 
+### Security
+
+- Updated `curve25519-dalek` from 5.0.0 to 5.1.0 in `Cargo.lock`, fixing RUSTSEC-2026-0620
+  (incorrect scalar-multiplication outputs from the AVX-512 backend on attacker-chosen
+  Edwards/Ristretto points). It enters the graph only through `jsonwebtoken`
+  (`do-memory-mcp` dev-dependency and optional `oauth` feature) via `ed25519-dalek`, and
+  the crate is never compiled with the AVX-512 backend here, so the exposure was
+  theoretical; the bump restores a clean advisory gate.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added

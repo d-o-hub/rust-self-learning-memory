@@ -7,41 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Playbook steps are attributed to the pattern that produced them:
-  `RecommendedPlaybook::step_sources` carries a `PlaybookStepSource { order, pattern_id,
-  episode_ids }` for every emitted step (plus `step_source(order)` for lookup), captured in
-  the same gate that accepts a step, so a step truncated by `max_steps` is never cited. The
-  field is additive and omitted when empty, so older records and existing clients are
-  unaffected; the same mapping appears in the MCP `recommend_playbook` response and in
-  `do-memory-cli playbook recommend` output, and a cited ID can be passed straight to
-  `record_recommendation_feedback`. `docs/PLAYBOOKS_AND_CHECKPOINTS.md` documents the
-  recommend → cite → feedback flow (#1303).
-
-### Fixed
-
-- Adaptive source-discovery seeding is a replay instead of an append: each fixture history
-  row carries a stable attempt identity (an `attempt_` episode tag), so re-running
-  `--phase seed` against the same database resolves to the episode that already records the
-  attempt instead of adding a second observation the planner would count as independent
-  evidence. An interrupted import is retried onto one completed episode, duplicate episodes
-  for one identity are counted once, and a database seeded before identities existed is
-  refused with instructions to re-seed into a fresh `--db` (#1302).
-  `scripts/run-adaptive-discovery-example.sh` now replays the dataset between `recommend`
-  and `verify`, so the decision fingerprint and the completed evidence counts have to
-  survive a replay.
-
-### Security
-
-- Updated `curve25519-dalek` from 5.0.0 to 5.1.0 in `Cargo.lock`, fixing RUSTSEC-2026-0620
-  (incorrect scalar-multiplication outputs from the AVX-512 backend on attacker-chosen
-  Edwards/Ristretto points). It enters the graph only through `jsonwebtoken`
-  (`do-memory-mcp` dev-dependency and optional `oauth` feature) via `ed25519-dalek`, and
-  the crate is never compiled with the AVX-512 backend here, so the exposure was
-  theoretical; the bump restores a clean advisory gate.
-
-## [0.2.0] - 2026-11-27
+## [0.2.0] - 2026-11-30
 
 ### Added
 
@@ -100,6 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reflection analysis and dispatches pattern extraction to the async queue or the
   caller's synchronous path. `complete_episode_checked` now routes the learning cycle
   through it; the public memory API is unchanged.
+- Playbook steps are attributed to the pattern that produced them:
+  `RecommendedPlaybook::step_sources` carries a `PlaybookStepSource { order, pattern_id,
+  episode_ids }` for every emitted step (plus `step_source(order)` for lookup), captured in
+  the same gate that accepts a step, so a step truncated by `max_steps` is never cited. The
+  field is additive and omitted when empty, so older records and existing clients are
+  unaffected; the same mapping appears in the MCP `recommend_playbook` response and in
+  `do-memory-cli playbook recommend` output, and a cited ID can be passed straight to
+  `record_recommendation_feedback`. `docs/PLAYBOOKS_AND_CHECKPOINTS.md` documents the
+  recommend → cite → feedback flow (#1303).
 
 ### Changed
 
@@ -142,6 +117,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `do-memory-cli-ops/commands.md` now documents the real `health check`, `storage stats`,
   `storage health`, and `storage journal --repair` commands instead of nonexistent
   `health`, `storage status`, and `storage repair` forms.
+- Adaptive source-discovery seeding is a replay instead of an append: each fixture history
+  row carries a stable attempt identity (an `attempt_` episode tag), so re-running
+  `--phase seed` against the same database resolves to the episode that already records the
+  attempt instead of adding a second observation the planner would count as independent
+  evidence. An interrupted import is retried onto one completed episode, duplicate episodes
+  for one identity are counted once, and a database seeded before identities existed is
+  refused with instructions to re-seed into a fresh `--db` (#1302).
+  `scripts/run-adaptive-discovery-example.sh` now replays the dataset between `recommend`
+  and `verify`, so the decision fingerprint and the completed evidence counts have to
+  survive a replay.
 
 ### Security
 
@@ -152,6 +137,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Waived RUSTSEC-2026-0543 (`chrono` is unmaintained, informational, no safe upgrade) in
   `deny.toml` and `.cargo/audit.toml`. `chrono` is a direct workspace dependency, so replacing
   it (RustSec suggests `jiff` or `time`) needs its own ADR and PR.
+- Updated `curve25519-dalek` from 5.0.0 to 5.1.0 in `Cargo.lock`, fixing RUSTSEC-2026-0620
+  (incorrect scalar-multiplication outputs from the AVX-512 backend on attacker-chosen
+  Edwards/Ristretto points). It enters the graph only through `jsonwebtoken`
+  (`do-memory-mcp` dev-dependency and optional `oauth` feature) via `ed25519-dalek`, and
+  the crate is never compiled with the AVX-512 backend here, so the exposure was
+  theoretical; the bump restores a clean advisory gate.
 
 ## [0.1.50] - 2026-11-15
 

@@ -1,17 +1,18 @@
 # Plans Directory
 
-**Workspace**: `v0.1.51` (post-release development bump) · **Latest published tag**: `v0.1.50`
+**Workspace**: `v0.2.0` (release preparation; tag and publication pending green main CI) ·
+**Latest published tag**: `v0.1.50`
 (`0fe1b89d`, GitHub Release 2026-11-16T08:45:18Z, 37 assets; all four registered crates
-verified at `0.1.50` on crates.io) · **Main baseline**: `eb076391` · **Last updated**: 2026-11-24
+verified at `0.1.50` on crates.io) · **Main baseline**: `eb076391` · **Last updated**: 2026-11-30
 **Open PRs / issues**: `gh pr list --state open` / `gh issue list --state open` are the
 live sources; Dependabot group PRs may be open
 **Policy**: ADR-039 (canonical active set) + ADR-072 (authority / release path)
 
 ## Active state
 
-`v0.1.50` shipped end-to-end and the workspace moved to the `0.1.51` development version in
-its own post-release PR. Every code-side task in the audited backlogs is closed; the release
-and publish chains are green and the released CLI was dogfooded. Durable `EpisodeSummary`
+`v0.1.50` shipped end-to-end; the workspace is now at the `0.2.0` release version with
+CHANGELOG, `ROADMAP_ACTIVE`, and `STATUS/CURRENT` prepared, and the tag pending green main
+CI. Every code-side task in the audited backlogs is closed; the released CLI was dogfooded. Durable `EpisodeSummary`
 persistence and policy-driven episode retention cleanup (`WG-075`) are implemented end-to-end
 across `do-memory-core`, `TursoStorage` (plus `ResilientStorage` and `CachedTursoStorage`),
 `RedbStorage`, `StorageSynchronizer`, `do-memory-cli` (`episode view` + `episode cleanup` +

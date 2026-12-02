@@ -38,7 +38,11 @@ jobs:
               cargo test --workspace --exclude do-memory-storage-turso --features redb
               ;;
             "turso-only")
-              # Use explicit features to avoid pulling in redb dependencies via --all-features
+              # The workspace invocation below still enables each crate's
+              # default features, which keeps the CLI's redb feature on. Run
+              # the CLI alone without defaults so the no-cache branch is
+              # actually compiled and tested (issue #1329).
+              cargo test -p do-memory-cli --no-default-features --features turso --lib config::storage
               cargo test --workspace --exclude do-memory-storage-redb --features turso
               ;;
             "hybrid")

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Turso-only CLI builds (`--no-default-features --features turso`) keep the
+  initialized Turso handle attached when no redb cache feature is compiled, so
+  episodes written with `--storage-mode local` survive across processes instead of
+  disappearing into a process-local memory instance (#1329). The storage matrix now
+  runs the CLI in that feature set.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

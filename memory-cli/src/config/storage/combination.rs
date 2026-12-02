@@ -44,8 +44,14 @@ pub(super) async fn determine_storage_combination(
             }
             #[cfg(not(feature = "redb"))]
             {
-                let memory = SelfLearningMemory::with_config(memory_config);
-                (StorageType::Turso, StorageType::Memory, memory)
+                // Without a cache backend feature, attach the initialized
+                // durable handle to both slots. Dropping it here created a
+                // process-local memory instance while still reporting Turso
+                // as primary, so writes vanished after the command exited
+                // (issue #1329).
+                let memory =
+                    SelfLearningMemory::with_storage(memory_config, Arc::clone(&turso), turso);
+                (StorageType::Turso, StorageType::Turso, memory)
             }
         }
         (None, Some(redb)) => {

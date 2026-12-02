@@ -22,42 +22,37 @@ use tracing::{info, warn};
 /// 3. Turso cloud + redb (if TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are set)
 /// 4. redb-only (fallback when Turso is unavailable)
 /// 5. In-memory (last resort)
+///
+/// An explicit `local` or `remote` mode is binding: if the requested backend
+/// cannot be opened, initialization fails instead of silently storing data
+/// somewhere else. `memory` is process-local and creates no durable handles
+/// (issue #1334).
 pub async fn initialize_memory_system() -> anyhow::Result<Arc<SelfLearningMemory>> {
     // Check for explicit storage mode override
     if let Ok(mode) = std::env::var("MEMORY_STORAGE_MODE") {
         match mode.to_lowercase().as_str() {
             "local" => {
-                if let Ok(memory) = initialize_turso_local().await {
-                    info!("Memory system initialized with Turso local database (explicit)");
-                    return Ok(memory);
-                }
+                let memory = initialize_turso_local().await.context(
+                    "MEMORY_STORAGE_MODE=local: failed to initialize the local Turso database",
+                )?;
+                info!("Memory system initialized with Turso local database (explicit)");
+                return Ok(memory);
             }
             "memory" => {
-                info!("Memory system initialized with in-memory storage (explicit)");
+                info!("Memory system initialized with process-local in-memory storage (explicit)");
 
-                // Use the new named constructor from do_memory_storage_turso
-                let storage = do_memory_storage_turso::TursoStorage::new_in_memory().await?;
-                storage.initialize_schema().await?;
-
-                // Also initialize an in-memory redb for caching
-                let cache = Arc::new(
-                    do_memory_storage_redb::RedbStorage::new(std::path::Path::new(":memory:"))
-                        .await?,
-                );
-
-                let memory = SelfLearningMemory::with_storage(
-                    MemoryConfig::default(),
-                    Arc::new(storage),
-                    cache,
-                );
-
-                return Ok(Arc::new(memory));
+                // Process-local only: no Turso in-memory handle and no redb
+                // file, so a later server in the same directory cannot
+                // recover this data and no literal `:memory:` file is
+                // created (issue #1334).
+                return Ok(Arc::new(SelfLearningMemory::new()));
             }
             "remote" => {
-                if let Ok(memory) = initialize_dual_storage().await {
-                    info!("Memory system initialized with remote Turso (explicit)");
-                    return Ok(memory);
-                }
+                let memory = initialize_dual_storage().await.context(
+                    "MEMORY_STORAGE_MODE=remote: failed to initialize Turso remote storage",
+                )?;
+                info!("Memory system initialized with remote Turso (explicit)");
+                return Ok(memory);
             }
             _ => warn!(
                 "Unknown MEMORY_STORAGE_MODE: {}, following default order",
@@ -349,7 +344,89 @@ mod tests {
             std::env::remove_var("MEMORY_STORAGE_MODE");
             std::env::remove_var("REDB_CACHE_PATH");
         }
-        assert!(result.is_ok());
+        let memory = result.expect("explicit memory mode should initialize");
+        assert!(
+            !memory.has_turso_storage(),
+            "explicit memory mode must not attach a Turso handle"
+        );
+        assert!(
+            !memory.has_cache_storage(),
+            "explicit memory mode must not attach a redb cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_initialize_memory_system_local_mode_is_binding() {
+        let _lock = TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let original_db = std::env::var("MEMORY_DB_PATH").ok();
+        let original_cache = std::env::var("REDB_CACHE_PATH").ok();
+
+        // A directory cannot be opened as a SQLite database, so an explicit
+        // local selection must fail rather than fall through to another
+        // backend.
+        // SAFETY: Synchronized by TEST_LOCK
+        unsafe {
+            std::env::set_var("MEMORY_STORAGE_MODE", "local");
+            std::env::set_var("MEMORY_DB_PATH", dir.path());
+            std::env::set_var("REDB_CACHE_PATH", dir.path().join("cache.redb"));
+        }
+        let result = initialize_memory_system().await;
+        // SAFETY: Synchronized by TEST_LOCK
+        unsafe {
+            std::env::remove_var("MEMORY_STORAGE_MODE");
+            match original_db {
+                Some(value) => std::env::set_var("MEMORY_DB_PATH", value),
+                None => std::env::remove_var("MEMORY_DB_PATH"),
+            }
+            match original_cache {
+                Some(value) => std::env::set_var("REDB_CACHE_PATH", value),
+                None => std::env::remove_var("REDB_CACHE_PATH"),
+            }
+        }
+
+        let error = result
+            .err()
+            .expect("explicit local mode must not fall back to another backend");
+        assert!(
+            format!("{error:#}").contains("local"),
+            "error should name the requested mode: {error:#}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_initialize_memory_system_remote_mode_is_binding() {
+        let _lock = TEST_LOCK.lock().await;
+        let original_url = std::env::var("TURSO_DATABASE_URL").ok();
+        let original_token = std::env::var("TURSO_AUTH_TOKEN").ok();
+
+        // SAFETY: Synchronized by TEST_LOCK
+        unsafe {
+            std::env::set_var("MEMORY_STORAGE_MODE", "remote");
+            std::env::remove_var("TURSO_DATABASE_URL");
+            std::env::remove_var("TURSO_AUTH_TOKEN");
+        }
+        let result = initialize_memory_system().await;
+        // SAFETY: Synchronized by TEST_LOCK
+        unsafe {
+            std::env::remove_var("MEMORY_STORAGE_MODE");
+            match original_url {
+                Some(value) => std::env::set_var("TURSO_DATABASE_URL", value),
+                None => std::env::remove_var("TURSO_DATABASE_URL"),
+            }
+            match original_token {
+                Some(value) => std::env::set_var("TURSO_AUTH_TOKEN", value),
+                None => std::env::remove_var("TURSO_AUTH_TOKEN"),
+            }
+        }
+
+        let error = result
+            .err()
+            .expect("explicit remote mode must not fall back to another backend");
+        assert!(
+            format!("{error:#}").contains("remote"),
+            "error should name the requested mode: {error:#}"
+        );
     }
 
     #[tokio::test]

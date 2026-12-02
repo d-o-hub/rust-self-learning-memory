@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   episodes written with `--storage-mode local` survive across processes instead of
   disappearing into a process-local memory instance (#1329). The storage matrix now
   runs the CLI in that feature set.
+- MCP `MEMORY_STORAGE_MODE` is binding: `local` and `remote` selections return
+  their initialization error instead of falling through to another backend, and
+  `memory` uses process-local storage without a Turso handle or a literal
+  `:memory:` redb file (#1334).
 
 ## [0.2.0] - 2026-11-30
 

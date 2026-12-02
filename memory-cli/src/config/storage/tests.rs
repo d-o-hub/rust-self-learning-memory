@@ -288,3 +288,52 @@ async fn explicit_remote_mode_without_url_fails() {
         "error should explain the missing remote configuration: {error:#}"
     );
 }
+
+#[cfg(not(feature = "turso"))]
+#[tokio::test]
+#[serial]
+async fn explicit_local_mode_without_any_backend_fails() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = Some("local".to_string());
+    config.database.redb_path = None;
+
+    let error = initialize_storage(&config)
+        .await
+        .err()
+        .expect("explicit local mode with no backend must fail");
+
+    assert!(
+        format!("{error:#}").contains("no usable backend"),
+        "unexpected error: {error:#}"
+    );
+}
+
+#[cfg(all(feature = "redb", not(feature = "turso")))]
+#[tokio::test]
+#[serial]
+async fn explicit_local_mode_fails_when_redb_parent_is_a_file() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let tmp = tempdir().expect("failed to create tempdir");
+    let parent_file = tmp.path().join("not-a-directory");
+    std::fs::write(&parent_file, b"x").expect("failed to create the parent file");
+    let redb_path = parent_file.join("cache.redb");
+
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = Some("local".to_string());
+    config.database.redb_path = Some(redb_path.display().to_string());
+
+    let error = initialize_storage(&config)
+        .await
+        .err()
+        .expect("explicit local mode must fail when redb cannot create its directory");
+
+    assert!(
+        format!("{error:#}").contains("redb"),
+        "error should name the backend: {error:#}"
+    );
+}

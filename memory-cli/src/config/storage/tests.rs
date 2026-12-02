@@ -31,6 +31,7 @@ impl Drop for LocalDatabaseUrlGuard {
     }
 }
 
+#[cfg(feature = "redb")]
 #[tokio::test]
 #[serial]
 async fn redb_only_storage_reports_redb_backends() {
@@ -59,6 +60,7 @@ async fn redb_only_storage_reports_redb_backends() {
     assert!(storage.memory.has_cache_storage());
 }
 
+#[cfg(feature = "redb")]
 #[tokio::test]
 #[serial]
 async fn redb_only_storage_persists_across_reinitialization() {
@@ -152,4 +154,66 @@ async fn memory_only_fallback_when_no_storage_configured() {
         storage.storage_info.primary_storage,
         StorageType::Memory
     ));
+}
+
+/// Issue #1329: with the `turso` feature but no `redb` feature, the
+/// constructor used to drop the initialized Turso handle and silently build a
+/// process-local memory instance while reporting Turso as primary.
+#[cfg(all(feature = "turso", not(feature = "redb")))]
+#[tokio::test]
+#[serial]
+async fn turso_only_build_persists_episodes_across_reinitialization() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let tmp = tempdir().expect("failed to create tempdir");
+    let db_path = tmp.path().join("memory.db");
+
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = Some("local".to_string());
+    config.database.db_path = Some(db_path.display().to_string());
+    config.database.redb_path = None;
+
+    let storage = initialize_storage(&config)
+        .await
+        .expect("Turso-only storage should initialize");
+    assert!(matches!(
+        storage.storage_info.primary_storage,
+        StorageType::Turso
+    ));
+    assert!(
+        storage.memory.has_turso_storage(),
+        "the initialized durable handle must stay attached"
+    );
+
+    let episode_id = storage
+        .memory
+        .start_episode(
+            "turso-only persistence".to_string(),
+            TaskContext::default(),
+            TaskType::Testing,
+        )
+        .await;
+    storage
+        .memory
+        .complete_episode(
+            episode_id,
+            do_memory_core::TaskOutcome::Success {
+                verdict: "ok".to_string(),
+                artifacts: Vec::new(),
+            },
+        )
+        .await
+        .expect("completing the episode should persist it");
+    drop(storage);
+
+    let reopened = initialize_storage(&config)
+        .await
+        .expect("second initialization should succeed");
+    let episode = reopened
+        .memory
+        .get_episode(episode_id)
+        .await
+        .expect("the episode must survive a new process");
+    assert_eq!(episode.task_description, "turso-only persistence");
 }

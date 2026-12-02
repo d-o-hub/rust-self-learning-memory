@@ -46,6 +46,16 @@ pub enum StorageType {
     None,
 }
 
+/// True when the configuration pins a persistent backend.
+///
+/// An explicit `local`/`remote` mode is a promise that writes land in that
+/// backend; a failed open must surface instead of silently becoming
+/// process-local memory (issue #1325). An unset mode keeps automatic
+/// backend selection and its best-effort fallbacks.
+fn is_explicit_persistent_mode(db_config: &DatabaseConfig) -> bool {
+    matches!(db_config.storage_mode.as_deref(), Some("local" | "remote"))
+}
+
 /// Initialize storage backends based on configuration
 pub async fn initialize_storage(config: &Config) -> Result<StorageInitResult> {
     tracing::info!("Initializing storage backends based on configuration");
@@ -57,16 +67,32 @@ pub async fn initialize_storage(config: &Config) -> Result<StorageInitResult> {
         status_messages: Vec::new(),
     };
 
+    let explicit_persistence = is_explicit_persistent_mode(&config.database);
+
     // Initialize storage backends based on configuration
     #[cfg(feature = "turso")]
     let (turso_storage, turso_messages) = initialize_turso_storage(&config.database).await?;
     #[cfg(not(feature = "turso"))]
     let (turso_storage, turso_messages) = (None, Vec::new());
 
+    // A redb failure is fatal only when redb is the sole requested backend.
+    // With a durable handle present, the combination step can still fall
+    // back to a temporary cache instead of aborting the command.
     #[cfg(feature = "redb")]
-    let (redb_storage, redb_messages) = initialize_redb_storage(&config.database).await?;
+    let (redb_storage, redb_messages) = initialize_redb_storage(
+        &config.database,
+        explicit_persistence && turso_storage.is_none(),
+    )
+    .await?;
     #[cfg(not(feature = "redb"))]
     let (redb_storage, redb_messages) = (None, Vec::new());
+
+    if explicit_persistence && turso_storage.is_none() && redb_storage.is_none() {
+        anyhow::bail!(
+            "Storage initialization failed for explicitly requested '{}' mode: no usable backend was created",
+            config.database.storage_mode.as_deref().unwrap_or_default()
+        );
+    }
 
     // Combine status messages
     storage_info.status_messages.extend(turso_messages.clone());
@@ -105,6 +131,7 @@ async fn initialize_turso_storage(
 ) -> Result<(Option<Arc<dyn StorageBackend>>, Vec<String>)> {
     let mut storage = None;
     let mut status_messages = Vec::new();
+    let explicit_persistence = is_explicit_persistent_mode(db_config);
 
     let storage_mode = db_config.storage_mode.as_deref().unwrap_or("remote");
 
@@ -145,10 +172,15 @@ async fn initialize_turso_storage(
             match do_memory_storage_turso::TursoStorage::new_local(&path).await {
                 Ok(turso) => {
                     if let Err(e) = turso.initialize_schema().await {
-                        status_messages.push(format!(
-                            "Warning: Failed to initialize local Turso schema: {}",
+                        let error = anyhow::anyhow!(
+                            "Failed to initialize local Turso schema at {}: {}",
+                            path.display(),
                             e
-                        ));
+                        );
+                        if explicit_persistence {
+                            return Err(error);
+                        }
+                        status_messages.push(format!("Warning: {error}"));
                     } else {
                         storage = Some(Arc::new(turso) as Arc<dyn StorageBackend>);
                         status_messages.push(format!(
@@ -158,15 +190,21 @@ async fn initialize_turso_storage(
                     }
                 }
                 Err(e) => {
-                    status_messages.push(format!(
-                        "Warning: Failed to create local Turso storage at {}: {}",
+                    let error = anyhow::anyhow!(
+                        "Failed to open local Turso database at {}: {}",
                         path.display(),
                         e
-                    ));
+                    );
+                    if explicit_persistence {
+                        return Err(error);
+                    }
+                    status_messages.push(format!("Warning: {error}"));
                 }
             }
         }
         _ => {
+            let explicit_remote = db_config.storage_mode.as_deref() == Some("remote");
+
             // Default to remote
             if let Some(turso_url) = &db_config.turso_url {
                 let token = db_config.turso_token.as_deref().unwrap_or("");
@@ -174,8 +212,15 @@ async fn initialize_turso_storage(
                 match do_memory_storage_turso::TursoStorage::new(turso_url, token).await {
                     Ok(turso) => {
                         if let Err(e) = turso.initialize_schema().await {
-                            status_messages
-                                .push(format!("Warning: Failed to initialize Turso schema: {}", e));
+                            let error = anyhow::anyhow!(
+                                "Failed to initialize Turso schema at {}: {}",
+                                turso_url,
+                                e
+                            );
+                            if explicit_remote {
+                                return Err(error);
+                            }
+                            status_messages.push(format!("Warning: {error}"));
                         } else {
                             storage = Some(Arc::new(turso) as Arc<dyn StorageBackend>);
                             status_messages
@@ -183,14 +228,25 @@ async fn initialize_turso_storage(
                         }
                     }
                     Err(e) => {
-                        status_messages
-                            .push(format!("Warning: Failed to create Turso storage: {}", e));
+                        let error = anyhow::anyhow!(
+                            "Failed to open Turso database at {}: {}",
+                            turso_url,
+                            e
+                        );
+                        if explicit_remote {
+                            return Err(error);
+                        }
+                        status_messages.push(format!("Warning: {error}"));
                     }
                 }
+            } else if explicit_remote {
+                anyhow::bail!(
+                    "storage_mode = \"remote\" requires a Turso URL (set database.turso_url, --turso-url, or TURSO_DATABASE_URL)"
+                );
             }
 
-            // If no explicit Turso config, try local SQLite fallback
-            if storage.is_none() {
+            // Only an automatically selected backend may fall back.
+            if storage.is_none() && !explicit_remote {
                 let (local_storage, local_messages) = try_local_sqlite_fallback(db_config).await?;
                 storage = local_storage;
                 status_messages.extend(local_messages);
@@ -260,10 +316,15 @@ pub(super) async fn ensure_directory_exists(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Initialize redb storage if configured
+/// Initialize redb storage if configured.
+///
+/// `failure_is_fatal` is set when the caller explicitly requested persistence
+/// and redb is the only backend that can honour it; the open error must then
+/// propagate instead of degrading to volatile memory (issue #1325).
 #[cfg(feature = "redb")]
 async fn initialize_redb_storage(
     db_config: &DatabaseConfig,
+    failure_is_fatal: bool,
 ) -> Result<(Option<Arc<dyn StorageBackend>>, Vec<String>)> {
     let mut storage = None;
     let mut status_messages = Vec::new();
@@ -278,11 +339,16 @@ async fn initialize_redb_storage(
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 if let Err(e) = tokio::fs::create_dir_all(parent).await {
-                    status_messages.push(format!(
-                        "Warning: Failed to create redb directory {}: {}",
+                    let error = anyhow::anyhow!(
+                        "Failed to create redb directory {} for {}: {}",
                         parent.display(),
+                        redb_path,
                         e
-                    ));
+                    );
+                    if failure_is_fatal {
+                        return Err(error);
+                    }
+                    status_messages.push(format!("Warning: {error}"));
                 }
             }
         }
@@ -293,7 +359,11 @@ async fn initialize_redb_storage(
                 status_messages.push(format!("redb storage initialized: {}", redb_path));
             }
             Err(e) => {
-                status_messages.push(format!("Warning: Failed to create redb storage: {}", e));
+                let error = anyhow::anyhow!("Failed to open redb database at {}: {}", redb_path, e);
+                if failure_is_fatal {
+                    return Err(error);
+                }
+                status_messages.push(format!("Warning: {error}"));
             }
         }
     }

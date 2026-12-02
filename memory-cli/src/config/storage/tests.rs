@@ -217,3 +217,74 @@ async fn turso_only_build_persists_episodes_across_reinitialization() {
         .expect("the episode must survive a new process");
     assert_eq!(episode.task_description, "turso-only persistence");
 }
+
+#[tokio::test]
+#[serial]
+async fn explicit_local_mode_fails_when_database_paths_are_directories() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let tmp = tempdir().expect("failed to create tempdir");
+    // A directory cannot be opened as either a SQLite database or a redb file.
+    let directory = tmp.path().display().to_string();
+
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = Some("local".to_string());
+    config.database.db_path = Some(directory.clone());
+    config.database.redb_path = Some(directory.clone());
+
+    let error = initialize_storage(&config)
+        .await
+        .err()
+        .expect("explicit local mode must not acknowledge a write it cannot persist");
+
+    let message = format!("{error:#}");
+    assert!(
+        message.contains(&directory),
+        "error should name the requested path: {message}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn automatic_mode_still_falls_back_when_redb_path_cannot_be_opened() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let tmp = tempdir().expect("failed to create tempdir");
+    let directory = tmp.path().display().to_string();
+
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = None;
+    config.database.redb_path = Some(directory);
+
+    let storage = initialize_storage(&config)
+        .await
+        .expect("automatic selection keeps its in-memory fallback");
+
+    assert!(matches!(
+        storage.storage_info.primary_storage,
+        StorageType::Memory
+    ));
+}
+
+#[cfg(feature = "turso")]
+#[tokio::test]
+#[serial]
+async fn explicit_remote_mode_without_url_fails() {
+    let _guard = LocalDatabaseUrlGuard::set_invalid();
+    let mut config = Config::default();
+    config.database.turso_url = None;
+    config.database.turso_token = None;
+    config.database.storage_mode = Some("remote".to_string());
+
+    let error = initialize_storage(&config)
+        .await
+        .err()
+        .expect("explicit remote mode without a URL must fail");
+
+    assert!(
+        format!("{error:#}").contains("remote"),
+        "error should explain the missing remote configuration: {error:#}"
+    );
+}

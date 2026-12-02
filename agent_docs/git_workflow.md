@@ -18,14 +18,26 @@ refactor(module): improve code
 test(module): add tests
 ```
 
+### Parallel PRs and Shared Files
+
+- One change per PR does not mean one PR per file. Two atomic PRs that both append to
+  `CHANGELOG.md` or the same test module are mergeable until the first lands; the
+  second then conflicts and must be rebased.
+- Before opening a batch, compare touched paths
+  (`git diff --name-only main...<branch>` for each) and sequence the PRs: land the
+  foundational one first, then rebase the rest onto `origin/main`.
+- If the changes are inseparable, use one PR instead of a stack; stacked update-branch
+  failures are already documented (LESSON-082). Shared-file conflicts in a batch are
+  LESSON-092.
+
 ## Branch Protection
 
 Direct pushes to `main` are BLOCKED. Always work on a branch.
 
 ## Release Workflow
 
-**Canonical skill:** `.agents/skills/release-guard/SKILL.md`  
-**Canonical CLI:** `./scripts/release-manager.sh ship --execute`  
+**Canonical skill:** `.agents/skills/release-guard/SKILL.md`
+**Canonical CLI:** `./scripts/release-manager.sh ship --execute`
 **GitHub Release creator:** `.github/workflows/release.yml` (tag push only)
 
 **CRITICAL**: Version in `Cargo.toml` MUST match the tag (`vX.Y.Z` ↔ `X.Y.Z`). cargo-dist preflight enforces this. Tags must point at **main** history (R-H5).
@@ -58,7 +70,7 @@ After tag, bump workspace to the next patch on a follow-up PR so release-drift s
 
 ### Common Release Failure: Version Mismatch
 
-Tag pushed while `Cargo.toml` still at an older version → cargo-dist preflight fails.  
+Tag pushed while `Cargo.toml` still at an older version → cargo-dist preflight fails.
 **Prevention**: `grep '^version =' Cargo.toml` must match intended tag (without `v`).
 
 ## Post-Change Verification

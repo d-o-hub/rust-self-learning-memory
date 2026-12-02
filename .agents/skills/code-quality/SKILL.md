@@ -71,6 +71,15 @@ Unified skill for Rust code quality and clean code development.
   literal with `..Default::default()` (LESSON-060).
 - A new defaulted `StorageBackend` method also needs a classification in
   `scripts/storage-backend-capabilities.toml` (see `feature-implement`).
+- **New `unsafe` code is a Codacy high finding even under `#![allow(unsafe_code)]`.**
+  Codacy's Rust security pattern reports every newly added unsafe expression, and an
+  `unsafe fn` counts its inner blocks separately: PR #1340's two-line `restore_var`
+  produced two "Detected 'unsafe' usage" annotations and `ACTION_REQUIRED`. Reuse the
+  existing `unsafe { ... }` blocks that already carry `// SAFETY:` comments (env
+  mutation in tests) or avoid new unsafe. When Codacy blocks a PR, read the
+  annotations with
+  `gh api repos/{owner}/{repo}/check-runs/<id>/annotations` and fix the code; a
+  module-level `allow` is not a waiver (LESSON-091).
 
 ## Anti-Patterns
 

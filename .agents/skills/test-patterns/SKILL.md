@@ -95,6 +95,11 @@ impl StorageBackend for MockTursoStorage {
   run: this repo deliberately avoids `--all-features` (see the comments at
   `.github/workflows/storage-matrix.yml:36,41,45`), so the gate stays the
   default-features one and the code must satisfy it.
+- Add the feature-matrix invocation for a branch the default set never compiles.
+  `--features turso` enables the redb optional dependency but not
+  `feature = "redb"`, so gate redb-only persistence tests with
+  `#[cfg(feature = "redb")]` and run the no-redb branch with
+  `--no-default-features --features turso` (#1329).
 
 ## Pre-Commit Checklist
 

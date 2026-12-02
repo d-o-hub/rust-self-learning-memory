@@ -76,7 +76,7 @@ Details, evidence requirements, blocked protocol, definition of done: [`agent_do
 
 ## Workflow Traps (2026-10, full evidence in `agent_docs/LESSONS.md`)
 
-Before merges or releases, review LESSON-035 and LESSON-039…082. These cover
+Before merges or releases, review LESSON-035 and LESSON-039...092. These cover
 stale-tip/dependency loss, toolchain/test/CI-rollup failures, release event
 filtering, advisory databases, version state, publish-chain traps, Dependabot
 group bumps carrying a member that must be dropped (LESSON-077), self-suppressed

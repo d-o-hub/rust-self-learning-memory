@@ -2263,3 +2263,72 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   needed.
 - References: `plans/adr/ADR-085-Comprehensive-Analysis-v0.1.51.md` (HY-01),
   `.gitignore:124`, `docs/YAML_VALIDATION.md` (fetching act).
+
+## LESSON-089: An explicit persistence mode must fail closed (2026-12-02)
+
+- Issue: `do-memory-cli --storage-mode local --db-path <existing-directory>
+  episode create` exited 0 with `status: created`, but a new process could not find
+  the episode. Turso-only builds (`--no-default-features --features turso`) dropped
+  the initialized handle; MCP `MEMORY_STORAGE_MODE=memory` wrote a literal `:memory:`
+  redb file, and explicit `remote` fell back to local storage.
+- Root cause: storage open/schema errors were converted to warnings plus `None`, and
+  the combination step then constructed `SelfLearningMemory::with_config`; the
+  no-redb branch also discarded the durable Turso handle. The fallback was intended
+  only for automatic backend selection.
+- Why it matters: the CLI acknowledged durable writes that were process-local, so
+  callers lost data while seeing success.
+- Detection: run the write and read it back from a fresh process; compile the feature
+  combination the user will ship (`--no-default-features --features turso`) and run
+  the storage constructor tests.
+- Fix: propagate local/remote open and schema errors with backend and path; make a
+  redb failure fatal only when redb is the sole requested backend; attach the durable
+  handle to both slots when no cache feature is compiled; use
+  `SelfLearningMemory::new()` for explicit MCP memory mode.
+- References: issues #1325, #1329, #1334; PRs #1339, #1338, #1340;
+  `.agents/skills/feature-implement/SKILL.md` storage initialization guardrails.
+
+## LESSON-090: A 101-character commit body line blocks the whole PR (2026-12-02)
+
+- Issue: PR #1340's `Commit Message Lint` failed on a body bullet over 100
+  characters (`body-max-line-length`); `CI / Required` then failed and skipped Tests,
+  MCP Build, Quality Gates, and Multi-Platform.
+- Root cause: the message guidance preferred 72 characters but nothing validated the
+  message before pushing; the `commit-msg` hook is inert until
+  `./scripts/install-hooks.sh` runs once per clone.
+- Why it matters: one long line hides every real check behind an aggregate failure
+  and requires an amend plus a full CI re-run.
+- Detection: `npx commitlint --last --verbose`, or read the annotation on the
+  `Commit Message Lint` check. The failure names the rule.
+- Fix: amend the message and `push --force-with-lease`; keep body/footer lines
+  ≤100 (prefer 72) and validate locally before pushing.
+- References: `.agents/skills/commit/SKILL.md` message rules.
+
+## LESSON-091: Codacy flags new unsafe code even with `allow(unsafe_code)` (2026-12-02)
+
+- Issue: PR #1340's Codacy check reported 2 high "Detected 'unsafe' usage" findings
+  on the new `restore_var` test helper and returned `ACTION_REQUIRED`.
+- Root cause: `#![allow(unsafe_code)]` satisfies rustc but not Codacy's Rust security
+  pattern; each unsafe expression in the new `unsafe fn` was reported separately.
+- Why it matters: Codacy is a merge blocker, and unsafe usage requires an audit even
+  in test code.
+- Detection: `gh api repos/{owner}/{repo}/check-runs/<id>/annotations`, or the Codacy
+  summary table on the PR.
+- Fix: delete the helper and inline env restoration into the existing
+  `unsafe { ... }` blocks that already carry `// SAFETY:` comments; avoid introducing
+  new unsafe solely to reduce test boilerplate.
+- References: `.agents/skills/code-quality/SKILL.md` Codacy guardrail.
+
+## LESSON-092: Atomic PRs that share `CHANGELOG.md` or a test module still conflict (2026-12-02)
+
+- Issue: three wave-1 PRs each appended to `CHANGELOG.md`, and two appended to
+  `memory-cli/src/config/storage/tests.rs`. Each was independently `MERGEABLE`, but
+  the second merge must rebase and re-run CI.
+- Root cause: "one atomic change per PR" constrains the change, not the files; a
+  shared append-only file is contended state.
+- Why it matters: a batch that looks parallel becomes serial, and each rebase
+  re-queues the full check set.
+- Detection: compare `git diff --name-only main...<branch>` across the batch before
+  opening PRs; any shared path needs sequencing.
+- Fix: land the foundational PR first and rebase the rest, or combine inseparable
+  changes into one PR; do not build a stack with `update-branch` (LESSON-082).
+- References: `agent_docs/git_workflow.md` parallel PR section.

@@ -77,7 +77,10 @@ type(scope): Brief description (50 chars max)
 
 ### Message Rules
 - Subject: 50 chars max, capitalized, no period
-- Body: Wrap at 72 chars
+- Body: Wrap at 72 chars. `commitlint` hard-fails any body/footer line over 100
+  (`body-max-line-length`) and the `CI / Required` aggregate cascades with tests
+  skipped. Run `npx commitlint --last --verbose` before pushing; the `commit-msg`
+  hook is inert until `./scripts/install-hooks.sh` runs once per clone (LESSON-090).
 - Use imperative mood: "Add feature" not "Added feature"
 - Explain WHY from user perspective, not WHAT code changed
 

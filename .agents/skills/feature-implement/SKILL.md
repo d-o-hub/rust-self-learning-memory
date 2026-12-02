@@ -55,3 +55,19 @@ See **[process.md](process.md)** for detailed phases and **[patterns.md](pattern
 - Every `StorageBackend` test double needs the `StorageBackendCapabilities` impl
   (`impl StorageBackendCapabilities for T {}` is enough when it advertises
   nothing).
+
+## Storage Initialization Guardrails
+
+- An explicit persistence choice is binding. CLI
+  `storage_mode = "local"|"remote"` and MCP `MEMORY_STORAGE_MODE=local|remote` must
+  return the backend open/schema error, naming the backend and requested path,
+  instead of silently falling back to process-local memory. Only an omitted or
+  automatic mode may use best-effort fallbacks (issues #1325, #1329, #1334;
+  LESSON-089).
+- A redb open failure is fatal only when redb is the sole requested backend. When a
+  durable handle exists, a temporary cache fallback is acceptable.
+- Test the real feature set. `--features turso` enables the redb *optional
+  dependency* but not the `redb` *feature*, so `cfg(feature = "redb")` can be false
+  while the crate links. Run
+  `cargo test -p do-memory-cli --no-default-features --features turso ...` and gate
+  redb-only tests with `#[cfg(feature = "redb")]` (#1329).

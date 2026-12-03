@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their initialization error instead of falling through to another backend, and
   `memory` uses process-local storage without a Turso handle or a literal
   `:memory:` redb file (#1334).
+- CLI storage initialization now treats an explicit `local` or `remote` mode as
+  binding: when the requested backend cannot be opened, the command fails with the
+  backend and requested path instead of falling back to process-local memory and
+  acknowledging writes that disappear (#1325).
 
 ## [0.2.0] - 2026-11-30
 

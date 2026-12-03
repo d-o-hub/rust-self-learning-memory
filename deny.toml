@@ -34,12 +34,6 @@ ignore = [
     # Mitigation: Applications that do not use CRLs are not affected
     "RUSTSEC-2026-0104",
 
-    # RUSTSEC-2023-0071: rsa vulnerability (Marvin Attack)
-    # Dependency chain: jsonwebtoken 10.3.0 -> rsa 0.9.10
-    # Mitigation: do-memory-mcp uses HMAC (HS256) exclusively, not RSA.
-    # rsa is a transitive dependency of jsonwebtoken we don't directly use.
-    "RUSTSEC-2023-0071",
-
     # RUSTSEC-2026-0258: h2 unbounded empty DATA frames
     # Dependency chain: libsql 0.9.30 -> hyper-rustls 0.25 -> hyper 0.14 -> h2 0.3.27
     # Fix: Patched in h2 >=0.4.16 (h2 0.3.27 in hyper 0.14 is unpatched)
@@ -81,12 +75,6 @@ ignore = [
     # the direct rustls-webpki dependency is at 0.103.16 (patched). The exposure is the
     # transitive libsql/hyper-rustls path only.
     "RUSTSEC-2026-0382",
-
-    # RUSTSEC-2026-0387: crypto-bigint timing variability in constant-time operations
-    # Dependency chain: jsonwebtoken 11.1.0 -> p256/p384 -> ecdsa -> elliptic-curve 0.13.8 -> crypto-bigint 0.5.5
-    # Fix: crypto-bigint >=0.7.6 (semver-incompatible with elliptic-curve 0.13.8's crypto-bigint 0.5 constraint)
-    # Mitigation: Transitive dependency of jsonwebtoken (p256/p384 feature); do-memory-mcp uses HS256 HMAC exclusively.
-    "RUSTSEC-2026-0387",
 
     # RUSTSEC-2026-0543: chrono is unmaintained (all versions affected; informational, no vulnerability)
     # Dependency: direct workspace dependency (chrono 0.4.45, used across core/storage/cli/mcp) and

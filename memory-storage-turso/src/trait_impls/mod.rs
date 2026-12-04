@@ -289,6 +289,14 @@ impl StorageBackend for super::TursoStorage {
     ) -> Result<usize> {
         super::TursoStorage::count_cleanup_candidates(self, policy).await
     }
+    async fn query_episodes_modified_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<(do_memory_core::Episode, chrono::DateTime<chrono::Utc>)>> {
+        super::TursoStorage::query_episodes_modified_since(self, since, cursor, limit).await
+    }
 }
 
 /// Implement the MonitoringStorageBackend trait for TursoStorage

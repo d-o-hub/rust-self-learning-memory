@@ -1,0 +1,210 @@
+//! Tests for memory-cli/src/commands/episode/core/list.rs.
+use super::*;
+
+#[tokio::test]
+async fn semantic_list_requires_enabled_embeddings() {
+    let memory = SelfLearningMemory::new();
+    let err = list_episodes(
+        None,
+        10,
+        None,
+        Some("query".to_string()),
+        None,
+        None,
+        EpisodeSortOrder::Newest,
+        None,
+        None,
+        None,
+        0,
+        &memory,
+        &Config::default(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("disabled embeddings must fail semantic list");
+    assert!(err.to_string().contains("Embeddings are disabled"), "{err}");
+}
+
+async fn seed_episode(
+    memory: &SelfLearningMemory,
+    description: &str,
+    domain: &str,
+    tags: Vec<String>,
+    start: chrono::DateTime<chrono::Utc>,
+) -> uuid::Uuid {
+    let mut episode = do_memory_core::Episode::new(
+        description.to_string(),
+        do_memory_core::types::TaskContext::default(),
+        do_memory_core::types::TaskType::Testing,
+    );
+    episode.context.domain = domain.to_string();
+    episode.context.tags = tags;
+    episode.start_time = start;
+    memory.update_episode_full(&episode).await.unwrap();
+    episode.episode_id
+}
+
+#[tokio::test]
+async fn list_finds_older_matching_domain_beyond_initial_window() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+
+    // Recent nonmatches fill the initial window.
+    for i in 0..25u32 {
+        seed_episode(
+            &memory,
+            &format!("recent task {i}"),
+            "default",
+            vec![],
+            base - chrono::Duration::minutes(i as i64),
+        )
+        .await;
+    }
+    let old_match = seed_episode(
+        &memory,
+        "legacy migration task",
+        "legacy",
+        vec![],
+        base - chrono::Duration::days(30),
+    )
+    .await;
+
+    let list = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        Some("legacy".to_string()),
+        None,
+        None,
+        0,
+        1,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        list.total_count, 1,
+        "only the legacy-domain episode matches"
+    );
+    assert_eq!(list.filtered_count, 1);
+    assert_eq!(list.episodes[0].episode_id, old_match.to_string());
+
+    let json: serde_json::Value = serde_json::to_value(&list).unwrap();
+    assert_eq!(
+        json["episodes"][0]["episode_id"].as_str().unwrap(),
+        old_match.to_string()
+    );
+}
+
+#[tokio::test]
+async fn list_equal_sort_keys_give_consistent_adjacent_pages() {
+    let memory = SelfLearningMemory::new();
+    let now = chrono::Utc::now();
+    let a = seed_episode(&memory, "alpha", "default", vec![], now).await;
+    let b = seed_episode(&memory, "beta", "default", vec![], now).await;
+
+    let page1 = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        None,
+        None,
+        None,
+        0,
+        1,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+    let page2 = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        None,
+        None,
+        None,
+        1,
+        1,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(page1.filtered_count, 1);
+    assert_eq!(page2.filtered_count, 1);
+    let page1_id = &page1.episodes[0].episode_id;
+    let page2_id = &page2.episodes[0].episode_id;
+    assert_ne!(page1_id, page2_id, "adjacent pages must not overlap");
+    let mut ids = vec![page1_id.as_str(), page2_id.as_str()];
+    ids.sort_unstable();
+    let mut expected = [a.to_string(), b.to_string()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn list_json_emits_ordered_ids_for_tag_filter() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let older = seed_episode(
+        &memory,
+        "older tagged",
+        "default",
+        vec!["alpha".to_string()],
+        base - chrono::Duration::days(3),
+    )
+    .await;
+    let newer = seed_episode(
+        &memory,
+        "newer tagged",
+        "default",
+        vec!["alpha".to_string()],
+        base,
+    )
+    .await;
+    seed_episode(&memory, "untagged", "default", vec![], base).await;
+
+    let list = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        None,
+        Some("alpha".to_string()),
+        None,
+        0,
+        10,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(list.total_count, 2);
+    let json: serde_json::Value = serde_json::to_value(&list).unwrap();
+    let emitted: Vec<&str> = json["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["episode_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![older.to_string().as_str(), newer.to_string().as_str()]
+    );
+}

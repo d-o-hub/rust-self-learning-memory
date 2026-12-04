@@ -6,13 +6,13 @@
 // Type alias for complex nested type to avoid parser issues with >>>>
 type EpisodeMap = tokio::sync::RwLock<HashMap<Uuid, Arc<Episode>>>;
 
-use crate::Result;
 use crate::episode::Episode;
 use crate::patterns::Pattern;
+use crate::{Error, Result};
 use chrono::{TimeZone, Utc};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 mod batch;
@@ -21,8 +21,8 @@ mod tag_queries;
 pub use batch::get_episodes_by_ids;
 pub use tag_queries::{TagStats, get_all_tags, get_tag_statistics, list_episodes_by_tags};
 
-/// Default limit for `get_all_episodes` (used for backfilling)
-const GET_ALL_EPISODES_LIMIT: Option<usize> = Some(1000);
+/// Page size for exhaustive episode scans (bounded by backend query caps).
+const EPISODE_SCAN_PAGE_SIZE: usize = crate::MAX_QUERY_LIMIT;
 
 /// Merge a candidate episode into the in-progress candidate map using revision-aware selection.
 fn merge_candidate_episode(
@@ -51,14 +51,67 @@ fn merge_candidate_episode(
     }
 }
 
+/// Exhaustively scan one storage backend using bounded, deterministic keyset
+/// pages, merging every episode into `map` with revision-aware winner selection.
+///
+/// # Errors
+///
+/// Storage read failures propagate; a failed scan never degrades into a
+/// partial successful result. Backends without modification-watermark
+/// pagination fall back to a single start-time page (legacy behavior).
+async fn scan_backend_episodes(
+    backend: &Arc<dyn crate::StorageBackend>,
+    origin: crate::sync::EpisodeOrigin,
+    map: &mut HashMap<Uuid, (Arc<Episode>, crate::sync::EpisodeOrigin)>,
+) -> Result<()> {
+    let epoch = Utc
+        .timestamp_millis_opt(0)
+        .single()
+        .unwrap_or_else(Utc::now);
+    let mut cursor = None;
+    loop {
+        match backend
+            .query_episodes_modified_since_paged(epoch, cursor, Some(EPISODE_SCAN_PAGE_SIZE))
+            .await
+        {
+            Ok(page) => {
+                let page_len = page.len();
+                for (episode, modified_at) in page {
+                    let id = episode.episode_id;
+                    merge_candidate_episode(map, episode, origin);
+                    cursor = Some((modified_at, id));
+                }
+                if page_len < EPISODE_SCAN_PAGE_SIZE {
+                    break;
+                }
+            }
+            Err(Error::CapabilityUnavailable { .. }) => {
+                warn!(
+                    "Backend does not support keyset episode pagination; \
+                     falling back to a single start-time page"
+                );
+                let page = backend
+                    .query_episodes_since(epoch, Some(EPISODE_SCAN_PAGE_SIZE))
+                    .await?;
+                for episode in page {
+                    merge_candidate_episode(map, episode, origin);
+                }
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Get all episodes with proper lazy loading from storage backends.
 ///
 /// This method implements the lazy loading pattern: memory → redb → Turso.
-/// It first checks the in-memory cache, then falls back to cache storage
-/// (redb), and finally to durable storage (Turso) if needed.
+/// It first checks the in-memory cache, then exhaustively scans cache storage
+/// (redb), and finally durable storage (Turso) via bounded, deterministic
+/// keyset pages, so every stored episode is seen regardless of store size.
 ///
 /// Used primarily for backfilling embeddings and comprehensive episode retrieval.
-/// Uses a higher limit (1000) since this is used for batch operations.
 pub async fn get_all_episodes(
     episodes_fallback: &tokio::sync::RwLock<HashMap<Uuid, Arc<Episode>>>,
     cache_storage: Option<&Arc<dyn crate::StorageBackend>>,
@@ -75,44 +128,14 @@ pub async fn get_all_episodes(
             .collect()
     };
 
-    // 2) Try to fetch from cache storage (redb) if we might be missing episodes
+    // 2) Scan cache storage (redb) exhaustively.
     if let Some(cache) = cache_storage {
-        let since = Utc
-            .timestamp_millis_opt(0)
-            .single()
-            .unwrap_or_else(Utc::now);
-        if let Ok(cache_episodes) = cache
-            .query_episodes_since(since, GET_ALL_EPISODES_LIMIT)
-            .await
-        {
-            debug!(
-                cache_count = cache_episodes.len(),
-                "Fetched episodes from cache storage"
-            );
-            for episode in cache_episodes {
-                merge_candidate_episode(&mut all_episodes, episode, EpisodeOrigin::Cache);
-            }
-        }
+        scan_backend_episodes(cache, EpisodeOrigin::Cache, &mut all_episodes).await?;
     }
 
-    // 3) Try to fetch from durable storage (Turso) for completeness
+    // 3) Scan durable storage (Turso) exhaustively.
     if let Some(turso) = turso_storage {
-        let since = Utc
-            .timestamp_millis_opt(0)
-            .single()
-            .unwrap_or_else(Utc::now);
-        if let Ok(turso_episodes) = turso
-            .query_episodes_since(since, GET_ALL_EPISODES_LIMIT)
-            .await
-        {
-            debug!(
-                turso_count = turso_episodes.len(),
-                "Fetched episodes from durable storage"
-            );
-            for episode in turso_episodes {
-                merge_candidate_episode(&mut all_episodes, episode, EpisodeOrigin::Durable);
-            }
-        }
+        scan_backend_episodes(turso, EpisodeOrigin::Durable, &mut all_episodes).await?;
     }
 
     // 4) Update in-memory cache with winning episodes, ensuring newer in-memory values are preserved
@@ -257,8 +280,12 @@ pub async fn list_episodes(
         all_episodes.retain(|e| e.is_complete());
     }
 
-    // Sort by start time (newest first) for consistent ordering
-    all_episodes.sort_by_key(|b| std::cmp::Reverse(b.start_time));
+    // Sort by start time (newest first) with a deterministic episode-id tie-breaker.
+    all_episodes.sort_by(|a, b| {
+        b.start_time
+            .cmp(&a.start_time)
+            .then_with(|| b.episode_id.cmp(&a.episode_id))
+    });
 
     // Apply pagination
     let offset = offset.unwrap_or(0);
@@ -325,8 +352,12 @@ pub async fn list_episodes_filtered(
     // Apply filter - use apply() for Vec<Episode>
     let mut filtered = filter.apply(all_episodes);
 
-    // Sort by start time (newest first) for consistent ordering
-    filtered.sort_by_key(|b| std::cmp::Reverse(b.start_time));
+    // Sort by start time (newest first) with a deterministic episode-id tie-breaker.
+    filtered.sort_by(|a, b| {
+        b.start_time
+            .cmp(&a.start_time)
+            .then_with(|| b.episode_id.cmp(&a.episode_id))
+    });
 
     // Apply pagination
     let offset = offset.unwrap_or(0);
@@ -369,3 +400,5 @@ pub fn cache_storage(
 ) -> Option<&Arc<dyn crate::StorageBackend>> {
     cache_storage.as_ref()
 }
+#[cfg(test)]
+mod tests;

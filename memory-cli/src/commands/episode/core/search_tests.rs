@@ -1,0 +1,374 @@
+//! Tests for memory-cli/src/commands/episode/core/search.rs.
+use super::*;
+use do_memory_core::types::TaskContext;
+
+fn default_config() -> Config {
+    Config::default()
+}
+
+#[tokio::test]
+async fn keyword_search_applies_filters_and_success_sort() {
+    let memory = SelfLearningMemory::new();
+    memory
+        .start_episode(
+            "Deploy authentication service".to_string(),
+            TaskContext::default(),
+            TaskType::Testing,
+        )
+        .await;
+
+    search_episodes(
+        "authentication".to_string(),
+        10,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Success,
+        None,
+        Some("testing".to_string()),
+        &memory,
+        &default_config(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect("keyword search succeeds");
+}
+
+#[tokio::test]
+async fn search_rejects_unknown_task_type() {
+    let memory = SelfLearningMemory::new();
+    let err = search_episodes(
+        "query".to_string(),
+        10,
+        false,
+        false,
+        0.8,
+        false,
+        None,
+        SearchSortOrder::Relevance,
+        None,
+        Some("bogus".to_string()),
+        &memory,
+        &default_config(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("unknown task type must fail");
+    assert!(err.to_string().contains("Unknown task type"), "{err}");
+}
+
+#[tokio::test]
+async fn search_rejects_invalid_regex() {
+    let memory = SelfLearningMemory::new();
+    let err = search_episodes(
+        "[".to_string(),
+        10,
+        false,
+        false,
+        0.8,
+        true,
+        None,
+        SearchSortOrder::Relevance,
+        None,
+        None,
+        &memory,
+        &default_config(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("invalid regex must fail");
+    assert!(err.to_string().contains("Invalid regex"), "{err}");
+}
+
+#[tokio::test]
+async fn semantic_search_requires_enabled_embeddings() {
+    let memory = SelfLearningMemory::new();
+    let err = search_episodes(
+        "query".to_string(),
+        10,
+        true,
+        false,
+        0.8,
+        false,
+        None,
+        SearchSortOrder::Relevance,
+        None,
+        None,
+        &memory,
+        &default_config(),
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("disabled embeddings must fail semantic search");
+    assert!(err.to_string().contains("Embeddings are disabled"), "{err}");
+}
+
+#[tokio::test]
+async fn semantic_search_rejects_unknown_provider() {
+    let memory = SelfLearningMemory::new();
+    let mut config = default_config();
+    config.embeddings.enabled = true;
+    config.embeddings.provider = "bogus".to_string();
+
+    let err = search_episodes(
+        "query".to_string(),
+        10,
+        true,
+        false,
+        0.8,
+        false,
+        None,
+        SearchSortOrder::Relevance,
+        None,
+        None,
+        &memory,
+        &config,
+        OutputFormat::Json,
+    )
+    .await
+    .expect_err("unknown provider must fail");
+    assert!(err.to_string().contains("Unknown provider"), "{err}");
+}
+
+async fn seed_episode(
+    memory: &SelfLearningMemory,
+    description: &str,
+    start: chrono::DateTime<chrono::Utc>,
+    end: Option<chrono::DateTime<chrono::Utc>>,
+    outcome: TaskOutcome,
+) -> uuid::Uuid {
+    let mut episode = Episode::new(
+        description.to_string(),
+        TaskContext::default(),
+        TaskType::Testing,
+    );
+    episode.start_time = start;
+    episode.end_time = end;
+    episode.outcome = Some(outcome);
+    memory.update_episode_full(&episode).await.unwrap();
+    episode.episode_id
+}
+
+#[tokio::test]
+async fn search_limit_one_is_prefix_of_limit_two_for_each_sort() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+
+    // Fixture forcing different winners per ordering:
+    // old+short+failed, young+long+success, middle+tied duration.
+    let old_short = seed_episode(
+        &memory,
+        "review session alpha",
+        base - chrono::Duration::days(40),
+        Some(base - chrono::Duration::days(40) + chrono::Duration::seconds(10)),
+        TaskOutcome::Failure {
+            reason: "flaky".to_string(),
+            error_details: None,
+        },
+    )
+    .await;
+    let young_long = seed_episode(
+        &memory,
+        "review session beta",
+        base,
+        Some(base + chrono::Duration::seconds(120)),
+        TaskOutcome::Success {
+            verdict: "ok".to_string(),
+            artifacts: vec![],
+        },
+    )
+    .await;
+    let middle_tied = seed_episode(
+        &memory,
+        "review session gamma",
+        base - chrono::Duration::days(1),
+        Some(base - chrono::Duration::days(1) + chrono::Duration::seconds(120)),
+        TaskOutcome::PartialSuccess {
+            verdict: "partial".to_string(),
+            completed: vec![],
+            failed: vec![],
+        },
+    )
+    .await;
+
+    let config = default_config();
+    let query = "review session".to_string();
+    for sort in [
+        SearchSortOrder::Oldest,
+        SearchSortOrder::Duration,
+        SearchSortOrder::Success,
+    ] {
+        let one = prepare_search_results(
+            query.clone(),
+            1,
+            false,
+            true,
+            0.8,
+            false,
+            Some(vec!["description".to_string()]),
+            sort,
+            None,
+            None,
+            &memory,
+            &config,
+        )
+        .await
+        .unwrap();
+        let two = prepare_search_results(
+            query.clone(),
+            2,
+            false,
+            true,
+            0.8,
+            false,
+            Some(vec!["description".to_string()]),
+            sort,
+            None,
+            None,
+            &memory,
+            &config,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            one.episodes.len(),
+            1,
+            "limit=1 must return exactly one result for {sort:?}"
+        );
+        assert_eq!(
+            one.episodes[0].episode_id, two.episodes[0].episode_id,
+            "limit=1 must be the first entry of limit=2 for {sort:?}"
+        );
+    }
+
+    // Oldest winner is the old episode; duration and success winners are
+    // the young long successful episode.
+    let oldest = prepare_search_results(
+        query.clone(),
+        1,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Oldest,
+        None,
+        None,
+        &memory,
+        &config,
+    )
+    .await
+    .unwrap();
+    assert_eq!(oldest.episodes[0].episode_id, old_short.to_string());
+
+    for sort in [SearchSortOrder::Duration, SearchSortOrder::Success] {
+        let winner = prepare_search_results(
+            query.clone(),
+            1,
+            false,
+            true,
+            0.8,
+            false,
+            Some(vec!["description".to_string()]),
+            sort,
+            None,
+            None,
+            &memory,
+            &config,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            winner.episodes[0].episode_id,
+            young_long.to_string(),
+            "{sort:?} must pick the young long successful episode"
+        );
+    }
+
+    let all = prepare_search_results(
+        query,
+        3,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Oldest,
+        None,
+        None,
+        &memory,
+        &config,
+    )
+    .await
+    .unwrap();
+    let ids: Vec<&str> = all.episodes.iter().map(|e| e.episode_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            old_short.to_string().as_str(),
+            middle_tied.to_string().as_str(),
+            young_long.to_string().as_str(),
+        ],
+        "equal duration ties break deterministically by start time"
+    );
+}
+
+#[tokio::test]
+async fn search_json_emits_ordered_episode_ids() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let older = seed_episode(
+        &memory,
+        "review session delta",
+        base - chrono::Duration::days(2),
+        None,
+        TaskOutcome::Success {
+            verdict: "ok".to_string(),
+            artifacts: vec![],
+        },
+    )
+    .await;
+    let newer = seed_episode(
+        &memory,
+        "review session epsilon",
+        base,
+        None,
+        TaskOutcome::Success {
+            verdict: "ok".to_string(),
+            artifacts: vec![],
+        },
+    )
+    .await;
+
+    let list = prepare_search_results(
+        "review session".to_string(),
+        10,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Oldest,
+        None,
+        None,
+        &memory,
+        &default_config(),
+    )
+    .await
+    .unwrap();
+
+    let json: serde_json::Value = serde_json::to_value(&list).unwrap();
+    let emitted: Vec<&str> = json["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["episode_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![older.to_string().as_str(), newer.to_string().as_str()]
+    );
+}

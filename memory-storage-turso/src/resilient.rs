@@ -203,6 +203,17 @@ impl StorageBackend for ResilientStorage {
         self.circuit_call(move |s| async move { s.query_episodes_since(since, limit).await })
             .await
     }
+    async fn query_episodes_modified_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
+        self.circuit_call(move |s| async move {
+            s.query_episodes_modified_since(since, cursor, limit).await
+        })
+        .await
+    }
 
     async fn query_episodes_by_metadata(
         &self,

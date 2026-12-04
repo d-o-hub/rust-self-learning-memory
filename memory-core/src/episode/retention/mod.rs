@@ -16,11 +16,6 @@
 //! ```ignore
 //! use do_memory_core::episode::retention::{EpisodeRetentionPolicy, RetentionTrigger};
 //!
-//! let policy = EpisodeRetentionPolicy::default()
-//!     .with_max_age_days(90)
-//!     .with_min_reward_threshold(0.3)
-//!     .with_max_episodes(10_000);
-//!
 //! // Trigger cleanup when storage exceeds threshold
 //! let trigger = RetentionTrigger::StorageExceeded { current: 15000, max: 10000 };
 //! ```
@@ -257,10 +252,10 @@ impl EpisodeRetentionPolicy {
             RetentionCriterion::KeepAll => true,
             RetentionCriterion::AgeBased => self.check_age(episode, now),
             RetentionCriterion::RewardBased => self.check_reward(episode),
-            RetentionCriterion::Unreferenced => self.check_references(episode),
+            RetentionCriterion::Unreferenced => Self::is_referenced(episode),
             RetentionCriterion::FailedOnly => self.check_failed(episode),
             RetentionCriterion::Combined => {
-                // All criteria must pass to keep
+                // Age and reward always apply; reference check only vetoes enabled source flags (issue #1324).
                 self.check_age(episode, now)
                     && self.check_reward(episode)
                     && self.check_references(episode)
@@ -281,16 +276,20 @@ impl EpisodeRetentionPolicy {
         }
     }
 
+    /// Whether `episode` carries any derived reference (pattern or heuristic): the pinned
+    /// definition for `Unreferenced`/`FailedOnly`.
+    fn is_referenced(episode: &crate::Episode) -> bool {
+        !episode.patterns.is_empty() || !episode.heuristics.is_empty()
+    }
+
     fn check_references(&self, episode: &crate::Episode) -> bool {
-        // Keep if it has derived patterns/heuristics (unless policy says otherwise)
-        if self.keep_pattern_sources && !episode.patterns.is_empty() {
+        // Disabled source-retention flags impose no requirement: with none
+        // enabled the criterion is vacuous and passes (issue #1324).
+        if !self.keep_pattern_sources && !self.keep_heuristic_sources {
             return true;
         }
-        if self.keep_heuristic_sources && !episode.heuristics.is_empty() {
-            return true;
-        }
-        // Otherwise, unreferenced episodes are candidates for cleanup
-        false
+        (self.keep_pattern_sources && !episode.patterns.is_empty())
+            || (self.keep_heuristic_sources && !episode.heuristics.is_empty())
     }
 
     fn check_failed(&self, episode: &crate::Episode) -> bool {
@@ -298,7 +297,7 @@ impl EpisodeRetentionPolicy {
         match episode.outcome.as_ref() {
             None => true,
             Some(o) if !matches!(o, crate::types::TaskOutcome::Failure { .. }) => true,
-            Some(_) => self.check_references(episode),
+            Some(_) => Self::is_referenced(episode),
         }
     }
 

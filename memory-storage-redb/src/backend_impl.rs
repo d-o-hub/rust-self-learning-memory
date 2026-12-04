@@ -242,6 +242,15 @@ impl StorageBackend for RedbStorage {
     async fn count_cleanup_candidates(&self, policy: &EpisodeRetentionPolicy) -> Result<usize> {
         self.count_cleanup_candidates(policy).await
     }
+    async fn query_episodes_modified_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
+        self.query_episodes_modified_since(since, cursor, limit)
+            .await
+    }
 }
 
 /// Capability matrix for the redb cache backend (ADR-081): the trait impl is

@@ -12,7 +12,7 @@
 
 | Goal | Priority | Acceptance | Status |
 |------|----------|------------|--------|
-| G-C1 one measured harness version across binary, pin, prose, gate contract and CI matrix | P2 | both probes green against published 0.4.6 | ✅ 2026-11-15 |
+| G-C1 one measured harness version across binary, pin, prose, gate contract and CI matrix | P2 | both probes green against published 0.7.0 | ✅ 2026-11-15 |
 | G-C2 compact active plans; archive completed registers and stale trackers | P3 | `validate-plans.sh --all` green; dated root files ≤5 | ✅ 2026-11-15 |
 | G-C3 single agent contract | P3 | `.jules/` and `GEMINI.md` removed; CI no longer lists them | ✅ 2026-11-15 |
 | G-C4 keep the product backlog honest | P2 | authoritative R-F artifact is schema-valid and `NO-GO` | ✅ 2026-11-15 |

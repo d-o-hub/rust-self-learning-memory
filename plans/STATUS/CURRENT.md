@@ -29,7 +29,7 @@ upstream-blocked advisories (ACT-404).
 | crates.io | ✅ all four registered crates at `0.1.50`; `do-memory-cli` / `do-memory-examples` remain unregistered by policy | crates.io API per crate |
 | Released-CLI dogfood | ✅ asset digest `ea2da8ed…d4087d` matched, `--version` = 0.1.50, 3 steps, 1 episode, 2 patterns, `storage stats` 2 == `pattern list` 2 | this record |
 | Development bump | ✅ workspace `0.1.51`; drift `severity=clean` | `check-release-drift.sh` |
-| Harness contract | ✅ pin 0.4.6 measured green; doctrine updated to the 0.4.6 exit tiers | `check-do-harness-compat.sh`, `check-do-harness-doctrine.sh` |
+| Harness contract | ✅ pin 0.7.0 measured green; doctrine updated to the 0.7.0 exit tiers | `check-do-harness-compat.sh`, `check-do-harness-doctrine.sh` |
 | Plans tree | ✅ compacted; completed registers and prior snapshots archived | `plans/archive/2026-11-consolidation/` |
 | Agent contract | ✅ `.jules/` and the `GEMINI.md` shim removed; `AGENTS.md` is the single contract | root listing, file-structure workflow |
 
@@ -41,7 +41,7 @@ upstream-blocked advisories (ACT-404).
 | 2026-11-22 | Durable `EpisodeSummary` persistence and `EpisodeRetentionPolicy` cleanup across `do-memory-core`, `TursoStorage`, and `RedbStorage` (#1289) |
 | 2026-11-17 | R-F2 opt-in OTLP tracing (#1284), `LearningOrchestrator` (#1283), adaptive source-discovery example (#1285/#1286) |
 | 2026-11-16 | `v0.1.50` release, publish chain green, released-CLI dogfood, `0.1.51` bump, ADR-080/081/082 lifecycle acceptance (#1282) |
-| 2026-11-15 | plans compaction (#1274), harness 0.4.6 pin (#1273), release-prep CHANGELOG/docs (#1275) |
+| 2026-11-15 | plans compaction (#1274), harness 0.7.0 pin (#1273), release-prep CHANGELOG/docs (#1275) |
 | 2026-11-13 | `0.1.50` bump (#1267), Dependabot libsql pin policy (#1268), harness inputs for all sensors (#1269), dependency/action group bumps (#1270…#1272) |
 | 2026-11-12 | `v0.1.49` release, publish chain green, released-CLI dogfood |
 | 2026-11-04 | `v0.1.48` release and dogfood |
@@ -62,7 +62,7 @@ Full evidence for those windows: `plans/STATUS/archive/2026/` and
 | Storage | Turso durable + redb cache; parameterized SQL, short transactions |
 | Nightly | Turso native suite isolated and fail-visible; last recorded scheduled run green (20/20, 0 skipped) |
 | Skill evals / routes | ✅ full route validation and schema fixtures pass |
-| Harness | ✅ `v0.4.6` pinned; feedback set, compat/doctrine probes and the fast verification sensors are green |
+| Harness | ✅ `v0.7.0` pinned; feedback set, compat/doctrine probes and the fast verification sensors are green |
 
 ## Immediate priorities
 

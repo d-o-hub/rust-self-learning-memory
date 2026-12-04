@@ -7,13 +7,13 @@
     "memory-core/src/storage/backend/mod.rs"
   ],
   "summary": {
-    "methods_total": 52,
+    "methods_total": 53,
     "required": 14,
-    "defaulted": 38,
+    "defaulted": 39,
     "capability_gated": 26,
     "value_returning_with_typed_fallback": 1,
     "genuinely_safe_default": 2,
-    "fail_closed": 2,
+    "fail_closed": 3,
     "capability_declaration": 7
   },
   "methods": [
@@ -305,6 +305,16 @@
       "gate_kind": null,
       "default_body": null,
       "justification": null,
+      "pending": null
+    },
+    {
+      "name": "query_episodes_modified_since_paged",
+      "signature": "defaulted",
+      "classification": "fail-closed",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "capability-unavailable",
+      "justification": "The default raises Error::CapabilityUnavailable with no capability predicate to name, so an unpaged backend cannot silently look exhausted; backends with watermark paging override it and callers fall back to the legacy query_episodes_since window.",
       "pending": null
     },
     {

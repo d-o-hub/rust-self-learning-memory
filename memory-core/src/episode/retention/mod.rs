@@ -16,10 +16,6 @@
 //! ```ignore
 //! use do_memory_core::episode::retention::{EpisodeRetentionPolicy, RetentionTrigger};
 //!
-//! - Old, unused episodes that haven't been referenced
-//! - Failed episodes with low reward scores
-//! - Episodes exceeding storage quotas
-//!
 //! // Trigger cleanup when storage exceeds threshold
 //! let trigger = RetentionTrigger::StorageExceeded { current: 15000, max: 10000 };
 //! ```

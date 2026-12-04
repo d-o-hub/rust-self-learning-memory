@@ -146,6 +146,22 @@ fn generate_completions(params: &CompletionParams) -> Result<CompletionValues, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_request_without_params_is_invalid_params() {
+        let mut request = complete_request(Some(serde_json::json!(9)), serde_json::json!({}));
+        request.params = None;
+        let error = response_error(handle_completion_complete(request).await);
+        assert_eq!(error.code, -32602);
+        assert_eq!(error.message, "Invalid params");
+        let details = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("details"))
+            .and_then(|details| details.as_str())
+            .unwrap_or_default();
+        assert!(details.contains("Missing params"), "{details}");
+    }
     fn complete_request(
         id: Option<serde_json::Value>,
         params: serde_json::Value,

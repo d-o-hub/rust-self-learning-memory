@@ -101,6 +101,26 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         since: chrono::DateTime<chrono::Utc>,
         limit: Option<usize>,
     ) -> Result<Vec<Episode>>;
+    /// Query episodes modified at or after `since` using keyset pagination,
+    /// ordered ascending by `(modified_at, episode_id)`.
+    ///
+    /// `cursor` is the last `(modified_at, episode_id)` tuple of the previous
+    /// page; when supplied only strictly greater tuples are returned, so
+    /// episodes sharing a `modified_at` are neither skipped nor duplicated.
+    /// Backends with watermark support override this; the default reports
+    /// [`Error::CapabilityUnavailable`] so callers can fall back to the
+    /// legacy `query_episodes_since` window.
+    async fn query_episodes_modified_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
+        let _ = (since, cursor, limit);
+        Err(Error::capability_unavailable(
+            "query_episodes_modified_since_paged",
+        ))
+    }
 
     /// Query episodes matching a metadata key-value pair (default limit: 100, max: 1000).
     async fn query_episodes_by_metadata(

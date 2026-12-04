@@ -1,6 +1,6 @@
 //! Search episodes command implementation
 
-use super::types::{EpisodeList, SearchSortOrder};
+use super::types::{EpisodeList, EpisodeSummary, SearchSortOrder};
 use crate::config::Config;
 use crate::output::OutputFormat;
 use do_memory_core::EpisodeFilter;
@@ -23,47 +23,90 @@ const MAX_SEARCH_LIMIT: usize = 1000;
 
 /// Minimum allowed limit for episode search operations
 const MIN_SEARCH_LIMIT: usize = 1;
+/// Build serializable summaries from a sorted episode list.
+fn build_episode_summaries(episodes: Vec<Episode>) -> Vec<EpisodeSummary> {
+    episodes
+        .into_iter()
+        .map(|episode| {
+            let status = if episode.is_complete() {
+                "completed"
+            } else {
+                "in_progress"
+            };
+            let duration_ms = episode
+                .end_time
+                .map(|end| (end - episode.start_time).num_milliseconds() as u64);
+
+            EpisodeSummary {
+                episode_id: episode.episode_id.to_string(),
+                task_description: episode.task_description,
+                status: status.to_string(),
+                created_at: episode.start_time.to_rfc3339(),
+                duration_ms,
+                steps_count: episode.steps.len(),
+            }
+        })
+        .collect()
+}
+
+/// Apply the requested search order over the full result set with
+/// deterministic tie-breakers so equal keys never reorder across pagination.
+fn sort_search_results(episodes: &mut [Episode], sort: SearchSortOrder) {
+    match sort {
+        SearchSortOrder::Relevance => {}
+        SearchSortOrder::Newest => {
+            episodes.sort_by(|a, b| {
+                b.start_time
+                    .cmp(&a.start_time)
+                    .then_with(|| b.episode_id.cmp(&a.episode_id))
+            });
+        }
+        SearchSortOrder::Oldest => {
+            episodes.sort_by(|a, b| {
+                a.start_time
+                    .cmp(&b.start_time)
+                    .then_with(|| a.episode_id.cmp(&b.episode_id))
+            });
+        }
+        SearchSortOrder::Duration => {
+            episodes.sort_by(|a, b| {
+                let dur_a = a.end_time.map(|e| e - a.start_time);
+                let dur_b = b.end_time.map(|e| e - b.start_time);
+                dur_b
+                    .cmp(&dur_a)
+                    .then_with(|| b.start_time.cmp(&a.start_time))
+                    .then_with(|| b.episode_id.cmp(&a.episode_id))
+            });
+        }
+        SearchSortOrder::Success => {
+            episodes.sort_by(|a, b| {
+                outcome_score(b)
+                    .cmp(&outcome_score(a))
+                    .then_with(|| b.start_time.cmp(&a.start_time))
+                    .then_with(|| b.episode_id.cmp(&a.episode_id))
+            });
+        }
+    }
+}
 
 #[expect(clippy::too_many_arguments)]
-pub async fn search_episodes(
+/// Fetch every candidate matching the query and metadata filters without an
+/// early limit; the caller sorts and truncates. Semantic search stays bounded
+/// by its relevance-candidate pool (`MAX_SEARCH_LIMIT`); keyword search scans
+/// the full matching set.
+async fn collect_matching_episodes(
     query: String,
-    mut limit: usize,
     semantic: bool,
     fuzzy: bool,
     fuzzy_threshold: f64,
     regex: bool,
     search_fields: Option<Vec<String>>,
-    sort: SearchSortOrder,
     domain: Option<String>,
-    task_type: Option<String>,
+    parsed_task_type: Option<TaskType>,
     memory: &SelfLearningMemory,
     config: &Config,
-    format: OutputFormat,
-) -> anyhow::Result<()> {
-    // Clamp limit to prevent resource exhaustion
-    limit = limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-
-    // Parse the task type filter once; both search paths apply it.
-    let parsed_task_type = match task_type.as_deref() {
-        None => None,
-        Some(tt) => Some(match tt.to_lowercase().as_str() {
-            "code-generation" | "code_generation" => TaskType::CodeGeneration,
-            "debugging" => TaskType::Debugging,
-            "refactoring" => TaskType::Refactoring,
-            "testing" => TaskType::Testing,
-            "analysis" => TaskType::Analysis,
-            "documentation" => TaskType::Documentation,
-            "other" => TaskType::Other,
-            _ => {
-                return Err(anyhow::anyhow!(
-                    "Unknown task type '{}'. Valid types: code-generation, debugging, refactoring, testing, analysis, documentation, other",
-                    tt
-                ));
-            }
-        }),
-    };
-
-    let mut episodes = if semantic {
+) -> anyhow::Result<Vec<Episode>> {
+    if semantic {
         crate::commands::embedding::activate_configured_semantic_service(memory, config).await?;
         let semantic_service = memory
             .live_semantic_service()
@@ -87,8 +130,7 @@ pub async fn search_episodes(
         if let Some(expected_type) = parsed_task_type {
             candidates.retain(|episode| episode.task_type == expected_type);
         }
-        candidates.truncate(limit);
-        candidates
+        Ok(candidates)
     } else {
         // Build filter with search mode
         let mut filter_builder = EpisodeFilter::builder().search_text(query.clone());
@@ -142,67 +184,104 @@ pub async fn search_episodes(
         }
 
         let filter = filter_builder.build();
-        memory
-            .list_episodes_filtered(filter, Some(limit), None)
-            .await?
-    };
-    let total_count = episodes.len();
-
-    // Apply sorting
-    match sort {
-        SearchSortOrder::Relevance => {
-            // Default ordering from search - no additional sort needed
-        }
-        SearchSortOrder::Newest => {
-            episodes.sort_by_key(|b| std::cmp::Reverse(b.start_time));
-        }
-        SearchSortOrder::Oldest => {
-            episodes.sort_by_key(|a| a.start_time);
-        }
-        SearchSortOrder::Duration => {
-            episodes.sort_by(|a, b| {
-                let dur_a = a.end_time.map(|e| e - a.start_time);
-                let dur_b = b.end_time.map(|e| e - b.start_time);
-                dur_b.cmp(&dur_a) // Longest first
-            });
-        }
-        SearchSortOrder::Success => {
-            episodes.sort_by(|a, b| {
-                let score_a = outcome_score(a);
-                let score_b = outcome_score(b);
-                score_b.cmp(&score_a) // Highest success first
-            });
-        }
+        Ok(memory.list_episodes_filtered(filter, None, None).await?)
     }
+}
 
-    // Convert to summary format
-    let episode_summaries: Vec<super::types::EpisodeSummary> = episodes
-        .into_iter()
-        .map(|episode| {
-            let status = if episode.is_complete() {
-                "completed"
-            } else {
-                "in_progress"
-            };
-            let duration_ms = episode
-                .end_time
-                .map(|end| (end - episode.start_time).num_milliseconds() as u64);
-
-            super::types::EpisodeSummary {
-                episode_id: episode.episode_id.to_string(),
-                task_description: episode.task_description,
-                status: status.to_string(),
-                created_at: episode.start_time.to_rfc3339(),
-                duration_ms,
-                steps_count: episode.steps.len(),
-            }
-        })
-        .collect();
-
-    let list = EpisodeList {
+#[expect(clippy::too_many_arguments)]
+/// Run the full pipeline: collect matches, sort with stable tie-breakers,
+/// then apply the final limit.
+async fn prepare_search_results(
+    query: String,
+    limit: usize,
+    semantic: bool,
+    fuzzy: bool,
+    fuzzy_threshold: f64,
+    regex: bool,
+    search_fields: Option<Vec<String>>,
+    sort: SearchSortOrder,
+    domain: Option<String>,
+    parsed_task_type: Option<TaskType>,
+    memory: &SelfLearningMemory,
+    config: &Config,
+) -> anyhow::Result<EpisodeList> {
+    let mut episodes = collect_matching_episodes(
+        query,
+        semantic,
+        fuzzy,
+        fuzzy_threshold,
+        regex,
+        search_fields,
+        domain,
+        parsed_task_type,
+        memory,
+        config,
+    )
+    .await?;
+    sort_search_results(&mut episodes, sort);
+    episodes.truncate(limit);
+    let total_count = episodes.len();
+    let episode_summaries = build_episode_summaries(episodes);
+    Ok(EpisodeList {
         episodes: episode_summaries,
-        total_count, // For search, we don't know total count
+        total_count,
+    })
+}
+
+#[expect(clippy::too_many_arguments)]
+pub async fn search_episodes(
+    query: String,
+    mut limit: usize,
+    semantic: bool,
+    fuzzy: bool,
+    fuzzy_threshold: f64,
+    regex: bool,
+    search_fields: Option<Vec<String>>,
+    sort: SearchSortOrder,
+    domain: Option<String>,
+    task_type: Option<String>,
+    memory: &SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+) -> anyhow::Result<()> {
+    // Clamp limit to prevent resource exhaustion
+    limit = limit.clamp(MIN_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+
+    // Parse the task type filter once; both search paths apply it.
+    let parsed_task_type = match task_type.as_deref() {
+        None => None,
+        Some(tt) => Some(match tt.to_lowercase().as_str() {
+            "code-generation" | "code_generation" => TaskType::CodeGeneration,
+            "debugging" => TaskType::Debugging,
+            "refactoring" => TaskType::Refactoring,
+            "testing" => TaskType::Testing,
+            "analysis" => TaskType::Analysis,
+            "documentation" => TaskType::Documentation,
+            "other" => TaskType::Other,
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unknown task type '{}'. Valid types: code-generation, debugging, refactoring, testing, analysis, documentation, other",
+                    tt
+                ));
+            }
+        }),
     };
+
+    let list = prepare_search_results(
+        query,
+        limit,
+        semantic,
+        fuzzy,
+        fuzzy_threshold,
+        regex,
+        search_fields,
+        sort,
+        domain,
+        parsed_task_type,
+        memory,
+        config,
+    )
+    .await?;
 
     #[cfg(feature = "turso")]
     {
@@ -241,137 +320,6 @@ pub async fn search_episodes(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use do_memory_core::types::TaskContext;
-
-    fn default_config() -> Config {
-        Config::default()
-    }
-
-    #[tokio::test]
-    async fn keyword_search_applies_filters_and_success_sort() {
-        let memory = SelfLearningMemory::new();
-        memory
-            .start_episode(
-                "Deploy authentication service".to_string(),
-                TaskContext::default(),
-                TaskType::Testing,
-            )
-            .await;
-
-        search_episodes(
-            "authentication".to_string(),
-            10,
-            false,
-            true,
-            0.8,
-            false,
-            Some(vec!["description".to_string()]),
-            SearchSortOrder::Success,
-            None,
-            Some("testing".to_string()),
-            &memory,
-            &default_config(),
-            OutputFormat::Json,
-        )
-        .await
-        .expect("keyword search succeeds");
-    }
-
-    #[tokio::test]
-    async fn search_rejects_unknown_task_type() {
-        let memory = SelfLearningMemory::new();
-        let err = search_episodes(
-            "query".to_string(),
-            10,
-            false,
-            false,
-            0.8,
-            false,
-            None,
-            SearchSortOrder::Relevance,
-            None,
-            Some("bogus".to_string()),
-            &memory,
-            &default_config(),
-            OutputFormat::Json,
-        )
-        .await
-        .expect_err("unknown task type must fail");
-        assert!(err.to_string().contains("Unknown task type"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn search_rejects_invalid_regex() {
-        let memory = SelfLearningMemory::new();
-        let err = search_episodes(
-            "[".to_string(),
-            10,
-            false,
-            false,
-            0.8,
-            true,
-            None,
-            SearchSortOrder::Relevance,
-            None,
-            None,
-            &memory,
-            &default_config(),
-            OutputFormat::Json,
-        )
-        .await
-        .expect_err("invalid regex must fail");
-        assert!(err.to_string().contains("Invalid regex"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn semantic_search_requires_enabled_embeddings() {
-        let memory = SelfLearningMemory::new();
-        let err = search_episodes(
-            "query".to_string(),
-            10,
-            true,
-            false,
-            0.8,
-            false,
-            None,
-            SearchSortOrder::Relevance,
-            None,
-            None,
-            &memory,
-            &default_config(),
-            OutputFormat::Json,
-        )
-        .await
-        .expect_err("disabled embeddings must fail semantic search");
-        assert!(err.to_string().contains("Embeddings are disabled"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn semantic_search_rejects_unknown_provider() {
-        let memory = SelfLearningMemory::new();
-        let mut config = default_config();
-        config.embeddings.enabled = true;
-        config.embeddings.provider = "bogus".to_string();
-
-        let err = search_episodes(
-            "query".to_string(),
-            10,
-            true,
-            false,
-            0.8,
-            false,
-            None,
-            SearchSortOrder::Relevance,
-            None,
-            None,
-            &memory,
-            &config,
-            OutputFormat::Json,
-        )
-        .await
-        .expect_err("unknown provider must fail");
-        assert!(err.to_string().contains("Unknown provider"), "{err}");
-    }
-}
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

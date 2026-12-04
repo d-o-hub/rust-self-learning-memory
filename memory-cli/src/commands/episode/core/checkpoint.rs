@@ -20,11 +20,31 @@ pub async fn checkpoint(
     memory: &SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
-    _dry_run: bool,
+    dry_run: bool,
 ) -> Result<()> {
     // Parse episode ID
     let episode_uuid =
         Uuid::parse_str(&episode_id).map_err(|e| anyhow!("Invalid episode ID: {}", e))?;
+
+    if dry_run {
+        let episode = memory
+            .get_episode(episode_uuid)
+            .await
+            .map_err(|e| anyhow!("Failed to load episode: {}", e))?;
+        if episode.is_complete() {
+            return Err(anyhow!("Cannot create checkpoint for completed episode"));
+        }
+        let preview = CheckpointPreview {
+            action: "checkpoint",
+            episode_id,
+            label: reason,
+            step_number: episode.steps.len(),
+            note,
+            dry_run: true,
+        };
+        preview.write(format)?;
+        return Ok(());
+    }
 
     // Create checkpoint
     let checkpoint = if let Some(n) = note {
@@ -187,11 +207,35 @@ pub async fn resume(
     memory: &SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
-    _dry_run: bool,
+    dry_run: bool,
 ) -> Result<()> {
     // Parse checkpoint ID
     let checkpoint_uuid =
         Uuid::parse_str(&checkpoint_id).map_err(|e| anyhow!("Invalid checkpoint ID: {}", e))?;
+
+    if dry_run {
+        let (source_episode_id, profile) = if full {
+            let handoff = get_handoff_pack(memory, checkpoint_uuid)
+                .await
+                .map_err(|e| anyhow!("Failed to get handoff pack: {}", e))?;
+            (handoff.episode_id, "full")
+        } else {
+            let pack = get_compact_handoff_pack(memory, checkpoint_uuid, HandoffBudget::default())
+                .await
+                .map_err(|e| anyhow!("Failed to get handoff pack: {}", e))?;
+            (pack.episode_id, "compact")
+        };
+
+        let preview = ResumePreview {
+            action: "resume",
+            checkpoint_id,
+            source_episode_id: source_episode_id.to_string(),
+            profile,
+            dry_run: true,
+        };
+        preview.write(format)?;
+        return Ok(());
+    }
 
     // Get handoff pack first
     let new_episode_id = if full {
@@ -221,6 +265,59 @@ pub async fn resume(
 
     result.write(format)?;
     Ok(())
+}
+
+/// Preview of a checkpoint that would be created.
+#[derive(Debug, Serialize)]
+struct CheckpointPreview {
+    action: &'static str,
+    episode_id: String,
+    label: String,
+    step_number: usize,
+    note: Option<String>,
+    dry_run: bool,
+}
+
+impl Output for CheckpointPreview {
+    fn write(&self, format: OutputFormat) -> Result<()> {
+        match format {
+            OutputFormat::Json => println!("{}", serde_json::to_string_pretty(self)?),
+            OutputFormat::Yaml => println!("{}", serde_yaml::to_string(self)?),
+            OutputFormat::Human => {
+                println!("Would create checkpoint (dry run)");
+                println!("  Episode: {}", self.episode_id);
+                println!("  Reason: {}", self.label);
+                println!("  Step: {}", self.step_number);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Preview of a resume that would create a new episode.
+#[derive(Debug, Serialize)]
+struct ResumePreview {
+    action: &'static str,
+    checkpoint_id: String,
+    source_episode_id: String,
+    profile: &'static str,
+    dry_run: bool,
+}
+
+impl Output for ResumePreview {
+    fn write(&self, format: OutputFormat) -> Result<()> {
+        match format {
+            OutputFormat::Json => println!("{}", serde_json::to_string_pretty(self)?),
+            OutputFormat::Yaml => println!("{}", serde_yaml::to_string(self)?),
+            OutputFormat::Human => {
+                println!("Would resume from checkpoint (dry run)");
+                println!("  Checkpoint: {}", self.checkpoint_id);
+                println!("  Source episode: {}", self.source_episode_id);
+                println!("  Profile: {}", self.profile);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Result of checkpoint creation

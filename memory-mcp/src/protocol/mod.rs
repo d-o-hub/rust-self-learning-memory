@@ -150,6 +150,9 @@ mod tests {
     /// `task/*` and `elicitation/*` are handled as custom methods; advertising
     /// the standard `tasks` / `elicitation` capability keys would claim a
     /// protocol surface that does not exist (issue: stale capability adverts).
+    /// `completions` is withdrawn for the same reason: only the private
+    /// tool-specific suggestion sets exist, and no standard target
+    /// (`prompts/list`, `resources/templates`) is discoverable (#1335).
     #[tokio::test]
     async fn test_initialize_advertises_only_implemented_capabilities() {
         let req = JsonRpcRequest {
@@ -167,7 +170,10 @@ mod tests {
             .clone();
 
         assert!(capabilities.get("tools").is_some());
-        assert!(capabilities.get("completions").is_some());
+        assert!(
+            capabilities.get("completions").is_none(),
+            "completions is not advertised while no standard target is discoverable"
+        );
         assert!(
             capabilities.get("tasks").is_none(),
             "standard tasks capability is not implemented"

@@ -104,13 +104,83 @@ pub enum Content {
 
 /// Completion reference types (MCP 2025-11-25)
 ///
-/// Note: Completion support is implemented in mcp/completion.rs
-#[derive(Debug, Serialize)]
+/// Decodes both the versioned protocol shape
+/// (`{"type":"ref/prompt","name":...}` / `{"type":"ref/resource","uri":...}`)
+/// and the legacy private externally-tagged shape
+/// (`{"ref/prompt":{"name":...}}` / `{"ref/resource":{"uri":...}}`).
+/// Malformed or unsupported references fail deserialization, which the
+/// completion handler reports as a `-32602` Invalid params error.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompletionRef {
-    #[serde(rename = "ref/prompt")]
     Prompt { name: String },
-    #[serde(rename = "ref/resource")]
     Resource { uri: String },
+}
+
+impl<'de> serde::Deserialize<'de> for CompletionRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        let value = Value::deserialize(deserializer)?;
+        let obj = value
+            .as_object()
+            .ok_or_else(|| D::Error::custom("reference must be a JSON object"))?;
+
+        // Versioned shape: the `type` field selects the reference kind.
+        if let Some(ref_type) = obj.get("type").and_then(Value::as_str) {
+            return match ref_type {
+                "ref/prompt" => {
+                    let name = obj.get("name").and_then(Value::as_str).ok_or_else(|| {
+                        D::Error::custom("prompt reference missing required field `name`")
+                    })?;
+                    Ok(CompletionRef::Prompt {
+                        name: name.to_string(),
+                    })
+                }
+                "ref/resource" => {
+                    let uri = obj.get("uri").and_then(Value::as_str).ok_or_else(|| {
+                        D::Error::custom("resource reference missing required field `uri`")
+                    })?;
+                    Ok(CompletionRef::Resource {
+                        uri: uri.to_string(),
+                    })
+                }
+                other => Err(D::Error::custom(format!(
+                    "unsupported reference type `{other}` (expected `ref/prompt` or `ref/resource`)"
+                ))),
+            };
+        }
+
+        // Legacy private shape: externally-tagged single-key object.
+        if let Some(prompt_ref) = obj.get("ref/prompt") {
+            let name = prompt_ref
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    D::Error::custom("prompt reference missing required field `name`")
+                })?;
+            return Ok(CompletionRef::Prompt {
+                name: name.to_string(),
+            });
+        }
+        if let Some(resource_ref) = obj.get("ref/resource") {
+            let uri = resource_ref
+                .get("uri")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    D::Error::custom("resource reference missing required field `uri`")
+                })?;
+            return Ok(CompletionRef::Resource {
+                uri: uri.to_string(),
+            });
+        }
+
+        Err(D::Error::custom(
+            "reference must carry a `type` field or a `ref/prompt`/`ref/resource` key",
+        ))
+    }
 }
 
 /// Completion argument for completion/complete request
@@ -127,11 +197,11 @@ pub struct CompletionContext {
     pub arguments: std::collections::HashMap<String, Value>,
 }
 
-/// Completion request parameters (ref parsed manually due to external tagging)
+/// Completion request parameters
 #[derive(Debug, Deserialize)]
 pub struct CompletionParams {
     #[serde(rename = "ref")]
-    pub reference: Value,
+    pub reference: CompletionRef,
     pub argument: CompletionArgument,
     #[serde(default)]
     pub context: Option<CompletionContext>,
@@ -146,7 +216,8 @@ pub struct CompletionResult {
 /// Completion values response
 #[derive(Debug, Serialize)]
 pub struct CompletionValues {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Completion suggestions. Required by the protocol schema and always
+    /// serialized, including `[]` for a no-match success.
     pub values: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,

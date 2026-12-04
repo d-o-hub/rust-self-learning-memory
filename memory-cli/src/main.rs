@@ -59,7 +59,6 @@
 )]
 #![expect(clippy::unused_self, reason = "method kept for API symmetry")]
 #![expect(clippy::unused_async, reason = "async kept for API symmetry")]
-#![expect(clippy::assigning_clones, reason = "clone_from not always clearer")]
 #![expect(
     clippy::case_sensitive_file_extension_comparisons,
     reason = "extension comparison kept simple"

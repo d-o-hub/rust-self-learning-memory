@@ -20,7 +20,7 @@ coding).
   changes. Computational output strictly supersedes LLM self-assessment.
 
 ## Feedback Sensors
-Pinned harness version: `v0.4.6` (the newest upstream release). Signal sets defined in `do-harness.toml`:
+Pinned harness version: `v0.7.0` (the newest upstream release). Signal sets defined in `do-harness.toml`:
 
 | Signal Set / Mode | Command | Stage |
 |-------------------|---------|-------|

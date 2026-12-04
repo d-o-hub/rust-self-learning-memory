@@ -25,7 +25,7 @@
 | Code execution | `execute_agent_code` fail-closed (no production Wasmtime sandbox) |
 | Serialization | Postcard in production (`do-memory-storage-redb`) |
 | Plan validators | `validate-plans.sh --all` green |
-| Harness | `v0.4.6` pin; compat + doctrine probes green |
+| Harness | `v0.7.0` pin; compat + doctrine probes green |
 | Storage backends | Turso + redb + wrappers (`ResilientStorage`, `CachedTursoStorage`) capability checks green; no faked durable success |
 | Summaries & retention | `supports_episode_summaries` and `supports_episode_cleanup` implemented and wired through storage, sync, CLI (`episode view`, `episode cleanup`), and MCP (`get_episode`, `cleanup_episodes`) |
 | Tests | nextest suite green in the verification set; doctests via `cargo test --doc` |

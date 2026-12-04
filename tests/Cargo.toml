@@ -161,6 +161,12 @@ name = "cli_workflows"
 path = "e2e/cli_workflows.rs"
 harness = true
 
+# Compiles the Rust pattern-search block published in README.md.
+[[test]]
+name = "readme_pattern_example"
+path = "readme_pattern_example.rs"
+harness = true
+
 # NOTE: This test uses APIs that don't exist (execute_tool).
 # Disabled to fix the build. Re-enable after implementing the required API.
 # [[test]]

@@ -17,61 +17,12 @@ const PROTOCOL_VERSION: &str = "2025-11-25";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Locate the shipped `do-memory-mcp-server` binary.
 ///
-/// `cargo test --test <name>` does not build the package's binaries, and the
-/// instrumented coverage job redirects `CARGO_TARGET_DIR`, so a hardcoded
-/// `target/debug` probe misses. The test executable always lives in
-/// `<target>/debug/deps/`, next to the package's binaries, which makes that
-/// directory the reliable first candidate.
+/// Cargo compiles the path in for integration tests of the package that
+/// declares the bin, so this resolves correctly when the coverage job
+/// redirects the target directory (`target/llvm-cov-target`). Runtime
+/// probing of `target/debug` and `CARGO_TARGET_DIR` missed that case.
 fn server_binary_path() -> std::path::PathBuf {
-    let mut candidates = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(debug_dir) = exe.parent().and_then(std::path::Path::parent)
-    {
-        candidates.push(debug_dir.join("do-memory-mcp-server"));
-    }
-
-    // Cargo sets `CARGO_BIN_EXE_<bin name>` for integration tests of the
-    // package that declares the bin; the name keeps its dashes.
-    for key in [
-        "CARGO_BIN_EXE_do-memory-mcp-server",
-        "CARGO_BIN_EXE_do_memory_mcp_server",
-    ] {
-        if let Ok(path) = std::env::var(key) {
-            candidates.push(std::path::PathBuf::from(path));
-        }
-    }
-
-    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
-        let target_dir = std::path::PathBuf::from(target_dir);
-        candidates.push(target_dir.join("debug").join("do-memory-mcp-server"));
-        candidates.push(
-            target_dir
-                .join("debug")
-                .join("deps")
-                .join("do-memory-mcp-server"),
-        );
-    }
-
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(
-        manifest_dir
-            .join("..")
-            .join("target")
-            .join("debug")
-            .join("do-memory-mcp-server"),
-    );
-    candidates.push(
-        manifest_dir
-            .join("target")
-            .join("debug")
-            .join("do-memory-mcp-server"),
-    );
-
-    candidates
-        .into_iter()
-        .find(|p| p.exists())
-        .expect("do-memory-mcp-server binary not found; build it with `cargo build -p do-memory-mcp --bin do-memory-mcp-server`")
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_do-memory-mcp-server"))
 }
 struct StdioMcpClient {
     _child: Child,

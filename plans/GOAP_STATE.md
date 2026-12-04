@@ -16,7 +16,7 @@
 - **Register**: [`STATUS/GAP_ANALYSIS_LATEST.md`](STATUS/GAP_ANALYSIS_LATEST.md)
 - **Release**: `v0.1.50` shipped and reached crates.io (core, redb, turso, mcp); the
   released CLI was dogfooded. Next release is not scheduled.
-- **Harness**: pin `v0.4.6`, measured green; both probes and the 31-case compat contract pass.
+- **Harness**: pin `v0.7.0`, measured green; both probes and the 31-case compat contract pass.
 - **Archive**: `plans/archive/2026-11-consolidation/`
 
 ---
@@ -47,7 +47,7 @@ audit_backlog_registered           = true   (all 22 findings closed; archived 20
 ignored_test_inventory             = true   (159 entries matched; ceiling 200; isolated Turso suite)
 storage_stats_pattern_count_truthful = true (#1225; 2 == 2 across processes)
 context_subsignal_weights_preserved  = true (#1226; 5/5 Rust on top)
-harness_pin_measured               = true   (v0.4.6; compat + doctrine + 31 contract cases)
+harness_pin_measured               = true   (v0.7.0; compat + doctrine + 31 contract cases)
 plans_active_set_compact           = true   (2026-11-15; dated root files archived)
 single_agent_contract              = true   (AGENTS.md; .jules/ and GEMINI.md removed)
 product_backlog_gated              = true   (R-F2 promoted by measured spike; R-F1/R-F3…R-F7 NO-GO with R-F5 split at versioning; R-F8/R-F9/R-F10 shipped)
@@ -68,7 +68,7 @@ episode_retention_cleanup          = true   (#1289 + CLI `episode cleanup` + MCP
 | Release closeout (2026-10-16) | ✅ ACT-399…ACT-412 landed |
 | ADR-079 CI trust | ✅ ruleset live; stage-4 merge-block proof 2026-10-30 (#1229) |
 | Dogfood follow-ups (2026-10-30) | ✅ #1224…#1229 |
-| Harness / plans hygiene (2026-11-15) | ✅ pin 0.4.6, compact plans, single agent contract |
+| Harness / plans hygiene (2026-11-15) | ✅ pin 0.7.0, compact plans, single agent contract |
 
 Full history: `plans/archive/2026-11-consolidation/` and
 `plans/archive/2026-07-consolidation/completed-sprints/`.

@@ -62,7 +62,7 @@ Every row is backed by a command in `STATUS/VALIDATION_LATEST.md`.
 
 | ID | Action | Status |
 |----|--------|--------|
-| ACT-420 | do-harness `0.4.6` pin and doctrine contract (landed in #1273); re-verified both probes and the 31-case contract in this pass | ✅ measured green |
+| ACT-420 | do-harness `0.7.0` pin and doctrine contract (landed in #1273); re-verified both probes and the 31-case contract in this pass | ✅ measured green |
 | ACT-421 | Compact `plans/`: archive the four completed dated GOAP registers, the 2026-11-01 gap/validation records and the prior tracker snapshots; rewrite the active set forward-only | ✅ `validate-plans.sh --all` |
 | ACT-422 | Replace the unmeasured `forced_go` R-F artifacts with an authoritative `NO-GO` backlog artifact; correct the false portable-SIMD premise and record the OTel 0.33.x / trusted-publishing facts | ✅ all spike artifacts schema-valid |
 | ACT-423 | Remove `.jules/` and the one-line `GEMINI.md` shim; drop `GEMINI.md` from the file-structure workflow and root-doc allowlist | ✅ `AGENTS.md` is the single contract |

@@ -303,3 +303,71 @@ fn test_episode_complete_unknown_id_no_success_banner() {
         "must not print completed banner on failure path; stdout={stdout}"
     );
 }
+
+/// Mirrors the README quick start: create with a context file, log a step with
+/// `--success` as a flag, read the stored context back, then complete.
+#[test]
+fn test_readme_episode_quick_start_round_trip() {
+    let harness = CliHarness::new();
+    let context_path = harness.temp_dir().join("episode-context.json");
+    std::fs::write(
+        &context_path,
+        r#"{
+  "domain": "auth",
+  "language": "rust",
+  "framework": "axum",
+  "complexity": "Moderate",
+  "tags": ["http", "security"]
+}"#,
+    )
+    .expect("write context file");
+
+    let create = harness
+        .execute_and_capture([
+            "--format",
+            "json",
+            "episode",
+            "create",
+            "--task",
+            "Implement user authentication",
+            "--context",
+            context_path.to_str().unwrap(),
+        ])
+        .expect("create episode");
+    let created: serde_json::Value = serde_json::from_str(&create).expect("parse create output");
+    let episode_id = created["episode_id"]
+        .as_str()
+        .expect("episode_id")
+        .to_string();
+
+    harness
+        .execute([
+            "--format",
+            "json",
+            "episode",
+            "log-step",
+            &episode_id,
+            "--tool",
+            "cargo",
+            "--action",
+            "run tests",
+            "--success",
+        ])
+        .assert()
+        .success();
+
+    let view = harness
+        .execute_and_capture(["--format", "json", "episode", "view", &episode_id])
+        .expect("view episode");
+    let viewed: serde_json::Value = serde_json::from_str(&view).expect("parse view output");
+    assert_eq!(viewed["context"]["domain"], "auth");
+    assert_eq!(viewed["context"]["language"], "rust");
+    assert_eq!(viewed["context"]["framework"], "axum");
+    assert_eq!(viewed["context"]["tags"][0], "http");
+    assert_eq!(viewed["steps"][0]["success"], true);
+
+    harness
+        .execute(["episode", "complete", &episode_id, "success"])
+        .assert()
+        .success();
+}

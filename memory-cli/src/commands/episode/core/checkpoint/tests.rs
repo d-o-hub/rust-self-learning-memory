@@ -167,3 +167,135 @@ fn test_resume_result_formats() {
     assert!(r_res.write(OutputFormat::Json).is_ok());
     assert!(r_res.write(OutputFormat::Yaml).is_ok());
 }
+
+#[tokio::test]
+async fn dry_run_checkpoint_does_not_persist_a_checkpoint() {
+    let (memory, config, episode_id) = setup_test_episode().await;
+
+    checkpoint(
+        episode_id.to_string(),
+        "handoff preview".to_string(),
+        None,
+        &memory,
+        &config,
+        OutputFormat::Json,
+        true,
+    )
+    .await
+    .expect("dry-run preview should succeed");
+
+    let checkpoints = memory
+        .get_checkpoints(episode_id)
+        .await
+        .expect("read checkpoints");
+    assert!(
+        checkpoints.is_empty(),
+        "dry run must not create a durable checkpoint"
+    );
+}
+
+#[tokio::test]
+async fn dry_run_resume_does_not_create_an_episode() {
+    let (memory, config, episode_id) = setup_test_episode().await;
+    let cp = checkpoint_episode(&memory, episode_id, "pause".to_string())
+        .await
+        .expect("create checkpoint");
+
+    let before = memory
+        .get_all_episodes()
+        .await
+        .expect("list episodes")
+        .len();
+    resume(
+        cp.checkpoint_id.to_string(),
+        false,
+        &memory,
+        &config,
+        OutputFormat::Json,
+        true,
+    )
+    .await
+    .expect("dry-run resume should succeed");
+    resume(
+        cp.checkpoint_id.to_string(),
+        true,
+        &memory,
+        &config,
+        OutputFormat::Json,
+        true,
+    )
+    .await
+    .expect("full dry-run resume should succeed");
+    let after = memory
+        .get_all_episodes()
+        .await
+        .expect("list episodes")
+        .len();
+
+    assert_eq!(before, after, "dry-run resume must not create an episode");
+}
+
+#[test]
+fn resume_preview_has_no_committed_episode_id() {
+    let preview = ResumePreview {
+        action: "resume",
+        checkpoint_id: Uuid::new_v4().to_string(),
+        source_episode_id: Uuid::new_v4().to_string(),
+        profile: "compact",
+        dry_run: true,
+    };
+    let value = serde_json::to_value(&preview).expect("serialize preview");
+
+    assert!(value.get("new_episode_id").is_none());
+    assert_eq!(value.get("dry_run").and_then(|v| v.as_bool()), Some(true));
+    assert!(preview.write(OutputFormat::Human).is_ok());
+    assert!(preview.write(OutputFormat::Yaml).is_ok());
+}
+
+#[test]
+fn checkpoint_preview_writes_every_format() {
+    let preview = CheckpointPreview {
+        action: "checkpoint",
+        episode_id: Uuid::new_v4().to_string(),
+        label: "checkpoint-preview".to_string(),
+        step_number: 3,
+        note: Some("note".to_string()),
+        dry_run: true,
+    };
+
+    assert!(preview.write(OutputFormat::Json).is_ok());
+    assert!(preview.write(OutputFormat::Yaml).is_ok());
+    assert!(preview.write(OutputFormat::Human).is_ok());
+}
+
+#[tokio::test]
+async fn dry_run_checkpoint_rejects_a_completed_episode() {
+    let (memory, config, episode_id) = setup_test_episode().await;
+    memory
+        .complete_episode(
+            episode_id,
+            do_memory_core::TaskOutcome::Success {
+                verdict: "done".to_string(),
+                artifacts: Vec::new(),
+            },
+        )
+        .await
+        .expect("complete episode");
+
+    let err = checkpoint(
+        episode_id.to_string(),
+        "late preview".to_string(),
+        None,
+        &memory,
+        &config,
+        OutputFormat::Human,
+        true,
+    )
+    .await
+    .expect_err("a completed episode cannot take a checkpoint");
+
+    assert!(
+        err.to_string().contains("completed episode"),
+        "unexpected error: {err}"
+    );
+}

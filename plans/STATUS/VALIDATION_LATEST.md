@@ -97,7 +97,7 @@ No mismatch blocked closeout. The release notes were generated, not empty.
 
 ## Earlier verification (2026-11-15)
 
-Plans compaction, the single agent contract, the harness `0.4.6` doctrine and the R-F
+Plans compaction, the single agent contract, the harness `0.7.0` doctrine and the R-F
 backlog truth were verified in that change: `validate-plans.sh --all`,
 `check-docs-integrity.sh`, `validate-gate-contract.sh --ci-parity`, 31 harness contract
 cases, 17 spike artifacts, and 23/23 verification sensors. Full history:

@@ -89,7 +89,7 @@ assert checks which do not exist (LESSON-063, LESSON-079).
 
 ## Dev Harness (do-harness)
 
-Pinned harness version: `v0.4.6` (newest upstream release), tracked in `scripts/do-harness-version.txt`.
+Pinned harness version: `v0.7.0` (newest upstream release), tracked in `scripts/do-harness-version.txt`.
 Sensors in `do-harness.toml` map to `HARNESS.md`; compat requires the installed binary and routing-doc prose to match this pin. Use only the latest release; raise the pin only with a recorded compat run.
 
 `do-harness.toml` defines two explicit signal sets:

@@ -99,7 +99,7 @@ write_evidence_if_asked() {
 case "$sub" in
     version)
         printf '{"name":"do-harness","version":"%s","commit":"abc1234","commit_date":"2026-09-15","dirty":%s}\n' \
-            "${STUB_VERSION:-0.4.6}" "${STUB_DIRTY:-false}"
+            "${STUB_VERSION:-0.7.0}" "${STUB_DIRTY:-false}"
         exit 0
         ;;
     --help)
@@ -268,10 +268,10 @@ TOML
     printf 'exit 0\n' >"$r/scripts/probe/green.sh"
     printf 'exit 1\n' >"$r/scripts/probe/red.sh"
     chmod +x "$r/scripts/probe/"*.sh
-    printf 'pin = "0.4.6"\nvalidated_through = "0.4.6"\n' >"$r/scripts/do-harness-version.txt"
-    printf 'Pinned harness version: `v0.4.6`.\n' >"$r/AGENTS.md"
-    printf 'Signal sets (pinned harness version `v0.4.6`):\n' >"$r/HARNESS.md"
-    printf 'Pinned harness version: `v0.4.6`.\n' >"$r/.agents/skills/harness/SKILL.md"
+    printf 'pin = "0.7.0"\nvalidated_through = "0.7.0"\n' >"$r/scripts/do-harness-version.txt"
+    printf 'Pinned harness version: v0.7.0.\n' >"$r/AGENTS.md"
+    printf 'Signal sets (pinned harness version v0.7.0):\n' >"$r/HARNESS.md"
+    printf 'Pinned harness version: v0.7.0.\n' >"$r/.agents/skills/harness/SKILL.md"
 }
 build_repo_fixture "$ROOT_OK"
 
@@ -349,7 +349,7 @@ echo "=== do-harness Compatibility Contract Cases ==="
 
 # 1. The control. A faithful stub must go green, or every case below proves nothing.
 clear_env
-run_compat "$ROOT_OK" --expect-version 0.4.6
+run_compat "$ROOT_OK" --expect-version 0.7.0
 expect_compat_green "faithful stub: compat passes"
 run_doctrine
 expect_doctrine_green "faithful stub: doctrine passes"
@@ -358,14 +358,14 @@ expect_doctrine_green "faithful stub: doctrine passes"
 clear_env
 export STUB_VERSION=0.0.9
 run_compat "$ROOT_OK"
-expect_red "older-than-pin binary is refused" "older than the tracked pin 0.4.6"
+expect_red "older-than-pin binary is refused" "older than the tracked pin 0.7.0"
 
 # 3. A routing doc naming a version the pin file does not.
 clear_env
-printf 'Pinned compatible harness version: `v9.9.9`.\n' >"$ROOT_OK/AGENTS.md"
+printf 'Pinned compatible harness version: v9.9.9.\n' >"$ROOT_OK/AGENTS.md"
 run_compat "$ROOT_OK"
 expect_red "prose pin drift is caught" "claims a pinned harness version 9.9.9"
-printf 'Pinned harness version: `v0.4.6`.\n' >"$ROOT_OK/AGENTS.md"
+printf 'Pinned harness version: v0.7.0.\n' >"$ROOT_OK/AGENTS.md"
 
 # 4. A documented subcommand disappears.
 clear_env
@@ -409,13 +409,13 @@ rm -f "$SHADOW/do-harness"
 
 # 10. The binary is not the artifact CI checksum-verified.
 clear_env
-run_compat "$ROOT_OK" --expect-version 0.4.6 --expect-sha256 deadbeef
+run_compat "$ROOT_OK" --expect-version 0.7.0 --expect-sha256 deadbeef
 expect_red "checksum mismatch is caught" "not the checksum this run was told to expect"
 
 # 11. A dirty build cannot back published compat evidence.
 clear_env
 export STUB_DIRTY=true
-run_compat "$ROOT_OK" --expect-version 0.4.6
+run_compat "$ROOT_OK" --expect-version 0.7.0
 expect_red "a dirty build is refused in a pinned run" "dirty build"
 
 # 12. Nothing to verify must never read as a pass: missing version file, no binary.

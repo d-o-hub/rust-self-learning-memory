@@ -8,6 +8,7 @@
 //! optional `episode_id` (never required) that opts the call into ADR-080
 //! attribution tracking.
 
+use crate::server::recall_rule::with_recall_rule;
 use crate::types::Tool;
 use serde_json::json;
 
@@ -25,7 +26,9 @@ When omitted, the legacy unattributed response shape is returned.";
 pub fn recommend_patterns_tool() -> Tool {
     Tool::new(
         "recommend_patterns".to_string(),
-        "Get pattern recommendations for a specific task with high-quality filtering".to_string(),
+        with_recall_rule(
+            "Get pattern recommendations for a specific task with high-quality filtering",
+        ),
         json!({
             "type": "object",
             "properties": {
@@ -66,8 +69,9 @@ pub fn recommend_patterns_tool() -> Tool {
 pub fn recommend_playbook_tool() -> Tool {
     Tool::new(
         "recommend_playbook".to_string(),
-        "Get an actionable playbook with step-by-step guidance for a task (ADR-044 Feature 1)"
-            .to_string(),
+        with_recall_rule(
+            "Get an actionable playbook with step-by-step guidance for a task (ADR-044 Feature 1)",
+        ),
         json!({
             "type": "object",
             "properties": {

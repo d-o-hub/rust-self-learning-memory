@@ -146,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
     // Get task-specific recommendations
     let recommendations = memory.recommend_patterns_for_task(
         "Build async HTTP client with connection pooling",
-        context,
+        context.clone(),
         3
     ).await?;
 
@@ -197,8 +197,9 @@ Pre-built binaries are available for all major platforms from [GitHub Releases](
 ```bash
 # Example: Linux x64
 curl -sSL https://github.com/d-o-hub/rust-self-learning-memory/releases/latest/download/do-memory-cli-x86_64-unknown-linux-gnu.tar.xz | tar -xJ
-# Add to PATH
-export PATH="$PWD:$PATH"
+# cargo-dist extracts the binary into a versioned directory
+export PATH="$PWD/do-memory-cli-x86_64-unknown-linux-gnu:$PATH"
+do-memory-cli --version
 ```
 
 ### Build from Source
@@ -287,11 +288,20 @@ Configuration Wizard provides interactive step-by-step setup with sensible defau
 #### CLI Interaction
 
 ```bash
-# Create an episode
-do-memory-cli episode create --task "Implement user authentication" --context '{"language": "rust", "domain": "auth"}'
+# Create an episode. --context takes a JSON or YAML file (not inline JSON).
+cat > episode-context.json <<'JSON'
+{
+  "domain": "auth",
+  "language": "rust",
+  "framework": "axum",
+  "complexity": "Moderate",
+  "tags": ["http", "security"]
+}
+JSON
+do-memory-cli episode create --task "Implement user authentication" --context episode-context.json
 
-# Log steps (needed for tool-sequence pattern extraction)
-do-memory-cli episode log-step <episode-id> --tool cargo --action "run tests" --success true
+# Log steps (needed for tool-sequence pattern extraction); --success is a flag
+do-memory-cli episode log-step <episode-id> --tool cargo --action "run tests" --success
 
 # Complete with outcome (success | partial-success | failure)
 do-memory-cli episode complete <episode-id> success

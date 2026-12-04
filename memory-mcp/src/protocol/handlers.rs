@@ -50,11 +50,16 @@ pub async fn handle_initialize(
     // implementations are advertised: `task/*` and `elicitation/*` exist here as
     // custom JSON-RPC methods, not as the standard `tasks` / `elicitation`
     // capabilities, so claiming those keys would misrepresent the protocol.
+    //
+    // `completions` is intentionally NOT advertised (issue #1335): the only
+    // suggestion sets are tool-specific domains, and the server exposes no
+    // discoverable standard targets (`prompts/list`, `resources/templates`).
+    // Advertising the capability without such targets would lead standard
+    // clients to send requests the server cannot serve coherently.
     let mut capabilities = json!({
         "tools": {
             "listChanged": false
-        },
-        "completions": {}
+        }
     });
 
     // Advertise OAuth 2.1 authorization only when enforcement is real.

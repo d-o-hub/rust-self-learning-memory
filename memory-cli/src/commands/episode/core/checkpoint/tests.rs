@@ -251,3 +251,51 @@ fn resume_preview_has_no_committed_episode_id() {
     assert!(preview.write(OutputFormat::Human).is_ok());
     assert!(preview.write(OutputFormat::Yaml).is_ok());
 }
+
+#[test]
+fn checkpoint_preview_writes_every_format() {
+    let preview = CheckpointPreview {
+        action: "checkpoint",
+        episode_id: Uuid::new_v4().to_string(),
+        label: "checkpoint-preview".to_string(),
+        step_number: 3,
+        note: Some("note".to_string()),
+        dry_run: true,
+    };
+
+    assert!(preview.write(OutputFormat::Json).is_ok());
+    assert!(preview.write(OutputFormat::Yaml).is_ok());
+    assert!(preview.write(OutputFormat::Human).is_ok());
+}
+
+#[tokio::test]
+async fn dry_run_checkpoint_rejects_a_completed_episode() {
+    let (memory, config, episode_id) = setup_test_episode().await;
+    memory
+        .complete_episode(
+            episode_id,
+            do_memory_core::TaskOutcome::Success {
+                verdict: "done".to_string(),
+                artifacts: Vec::new(),
+            },
+        )
+        .await
+        .expect("complete episode");
+
+    let err = checkpoint(
+        episode_id.to_string(),
+        "late preview".to_string(),
+        None,
+        &memory,
+        &config,
+        OutputFormat::Human,
+        true,
+    )
+    .await
+    .expect_err("a completed episode cannot take a checkpoint");
+
+    assert!(
+        err.to_string().contains("completed episode"),
+        "unexpected error: {err}"
+    );
+}

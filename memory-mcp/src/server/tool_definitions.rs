@@ -15,7 +15,9 @@ use serde_json::json;
 pub fn create_default_tools() -> Vec<Tool> {
     let mut tools = vec![Tool::new(
         "query_memory".to_string(),
-        "Query episodic memory for relevant past experiences and learned patterns".to_string(),
+        with_recall_rule(
+            "Query episodic memory for relevant past experiences and learned patterns",
+        ),
         json!({
             "type": "object",
             "properties": {

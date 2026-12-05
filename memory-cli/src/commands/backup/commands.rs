@@ -10,7 +10,7 @@ use crate::output::OutputFormat;
 
 use super::types::*;
 
-async fn plan_create(
+pub(super) async fn plan_create(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
     path: PathBuf,
@@ -174,7 +174,7 @@ pub async fn list_backups(
     Ok(())
 }
 
-async fn plan_restore(
+pub(super) async fn plan_restore(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
     path: PathBuf,
@@ -239,6 +239,8 @@ async fn plan_restore(
                     "Failed to restore episode {} to cache",
                     episode.episode_id
                 ));
+            } else {
+                stored = true;
             }
         }
         if stored {
@@ -327,167 +329,4 @@ pub async fn verify_backup(
 
     format.print_output(&result)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use do_memory_core::{MemoryConfig, SelfLearningMemory, TaskContext, TaskType};
-
-    fn memory() -> SelfLearningMemory {
-        SelfLearningMemory::with_config(MemoryConfig {
-            quality_threshold: 0.0,
-            batch_config: None,
-            ..MemoryConfig::default()
-        })
-    }
-
-    /// A private scratch directory inside the build tree.
-    ///
-    /// `memory-cli` has no `tempfile` dev-dependency, and the process-wide temp
-    /// directory is the wrong place for fixtures: the build tree is already
-    /// git-ignored and unique per checkout.
-    fn scratch() -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("target")
-            .join("backup-test-scratch")
-            .join(Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&dir).expect("scratch directory");
-        dir
-    }
-
-    #[tokio::test]
-    async fn a_preview_writes_no_archive_and_creates_no_parent_directory() {
-        let memory = memory();
-        let dir = scratch();
-        let path = dir.join("nested/backup.json");
-
-        let preview = plan_create(
-            &memory,
-            &Config::default(),
-            path.clone(),
-            BackupFormat::Json,
-            false,
-            true,
-        )
-        .await
-        .expect("preview");
-        assert!(preview.dry_run);
-        assert!(!path.exists(), "a preview must not write the archive");
-        assert!(
-            !path.parent().expect("parent").exists(),
-            "a preview must not create the parent directory"
-        );
-
-        let written = plan_create(
-            &memory,
-            &Config::default(),
-            path.clone(),
-            BackupFormat::Json,
-            false,
-            false,
-        )
-        .await
-        .expect("export");
-        assert!(!written.dry_run);
-        assert!(path.is_file(), "a real export writes the archive");
-    }
-
-    #[tokio::test]
-    async fn a_conflicting_episode_is_preserved_without_force() {
-        let memory = memory();
-        let id = memory
-            .start_episode(
-                "seed".to_string(),
-                TaskContext::default(),
-                TaskType::Testing,
-            )
-            .await;
-        let episode = memory.get_episode(id).await.expect("seed episode");
-        let dir = scratch();
-        let archive = dir.join("backup.json");
-        std::fs::write(
-            &archive,
-            serde_json::json!({ "episodes": [episode] }).to_string(),
-        )
-        .expect("write archive");
-
-        let kept = plan_restore(
-            &memory,
-            &Config::default(),
-            archive.clone(),
-            "backup".to_string(),
-            false,
-            false,
-        )
-        .await
-        .expect("restore without force");
-        assert_eq!(
-            (kept.episodes_skipped, kept.episodes_planned),
-            (1, 0),
-            "a conflict is preserved by default"
-        );
-
-        let forced = plan_restore(
-            &memory,
-            &Config::default(),
-            archive,
-            "backup".to_string(),
-            true,
-            false,
-        )
-        .await
-        .expect("forced restore");
-        assert_eq!(
-            (forced.episodes_skipped, forced.episodes_planned),
-            (0, 1),
-            "--force replaces the conflicting record"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_preview_reports_but_does_not_import() {
-        let memory = memory();
-        let dir = scratch();
-        let archive = dir.join("empty.json");
-        std::fs::write(&archive, serde_json::json!({ "episodes": [] }).to_string())
-            .expect("write archive");
-
-        let preview = plan_restore(
-            &memory,
-            &Config::default(),
-            archive,
-            "backup".to_string(),
-            false,
-            true,
-        )
-        .await
-        .expect("preview");
-        assert!(preview.dry_run);
-        assert_eq!(preview.episodes_restored, 0, "a preview imports nothing");
-    }
-
-    #[tokio::test]
-    async fn an_archive_without_episodes_fails_before_writing() {
-        let memory = memory();
-        let dir = scratch();
-        let archive = dir.join("malformed.json");
-        std::fs::write(&archive, r#"{"patterns": []}"#).expect("write archive");
-
-        let error = plan_restore(
-            &memory,
-            &Config::default(),
-            archive,
-            "backup".to_string(),
-            false,
-            false,
-        )
-        .await
-        .expect_err("an archive without episodes is rejected");
-        assert!(
-            error.to_string().contains("episodes"),
-            "unexpected error: {error}"
-        );
-    }
 }

@@ -13,17 +13,28 @@ skill that owns it.
 
 ## 0. Prime
 
-1. Read `AGENTS.md` (auto-loaded) and route the work through
+1. Refresh `origin/main` **before anything else**: `do-harness sync --format json`
+   (fast-forwards a clean, strictly-behind `main`; fallback `git fetch origin`
+   when the binary is unavailable). Record the fetched base SHA. A failed fetch
+   is a blocked start, not a reason to reuse an old base — and a base of unknown
+   age is never an acceptable starting point for planning, branching, or editing.
+2. Read `AGENTS.md` (auto-loaded) and route the work through
    [`.agents/skills/skill-rules.json`](../.agents/skills/skill-rules.json); when a
    skill matches, read its `SKILL.md` **before** acting.
-2. Read the live trackers: [`plans/ROADMAPS/ROADMAP_ACTIVE.md`](../plans/ROADMAPS/ROADMAP_ACTIVE.md),
+3. Read the live trackers: [`plans/ROADMAPS/ROADMAP_ACTIVE.md`](../plans/ROADMAPS/ROADMAP_ACTIVE.md),
    [`plans/STATUS/CURRENT.md`](../plans/STATUS/CURRENT.md).
-3. Check [`plans/adr/`](../plans/adr/) for decisions that constrain the change.
-4. If the harness is unfamiliar or stale: `do-harness doctor` (see
+4. Check [`plans/adr/`](../plans/adr/) for decisions that constrain the change.
+5. If the harness is unfamiliar or stale: `do-harness doctor` (see
    [`AGENTS.md#dev-harness-do-harness`](../AGENTS.md#dev-harness-do-harness)).
 
-**Evidence:** the skill(s) you will use, the ADR(s) that apply, the issue/ask
-that scopes the work.
+**Evidence:** the fetched base SHA (in the PR body), the skill(s) you will use,
+the ADR(s) that apply, the issue/ask that scopes the work.
+
+**Why step 1 is first:** work built on a stale base is invisible until the PR
+opens — a branch created five merges ago replays cleanly in isolation and then
+needs conflict surgery against the tip, and a rescued diff stops applying
+altogether (`git apply --check` fails, reverse-apply fails too). Three such
+branches were stranded in one session (LESSON-093).
 
 ## 1. Scope and acceptance criteria
 

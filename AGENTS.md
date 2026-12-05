@@ -37,6 +37,7 @@ Route every operation: **skill? → script? → Skill + CLI? → task tool.**
 | Release | `release-guard` | `./scripts/release-manager.sh ship --execute` |
 | Release cadence | `release-cadence-manager` | `./scripts/release-cadence-manager.sh` |
 | Harness sensors | `harness` | `do-harness verify --set verification --strict --record && do-harness status --set verification` |
+| Refresh `origin/main` (step 0) | `harness` | `do-harness sync --format json` (fallback `git fetch origin`) |
 | Complex multi-step | `goap-agent` | — |
 | Parallel workers | `agent-coordination` | — |
 
@@ -44,7 +45,7 @@ Route every operation: **skill? → script? → Skill + CLI? → task tool.**
 
 ## Complete Coding Workflow
 
-0. **Prime** — route skills, read the trackers and `plans/adr/`.
+0. **Prime** — refresh `origin/main` first (`do-harness sync --format json`; fallback `git fetch origin`), record the fetched base SHA, then route skills and read the trackers and `plans/adr/`. Never plan, branch, or edit on a base of unknown age.
 1. **Scope** — acceptance criteria first; one atomic change per PR.
 2. **Branch** — never on `main`; worktree per PR (`git worktree add -b <branch>`).
 3. **Research** — reuse existing patterns; `xd://lsp` references before symbol changes; official docs for external APIs.
@@ -62,6 +63,7 @@ Details, evidence requirements, blocked protocol, definition of done: [`agent_do
 
 ## Core Invariants (Never Break)
 
+- **Latest origin first**: every top-level request starts with `do-harness sync --format json` (fallback: `git fetch origin`) **before** reading code, planning, branching, or editing. The fetched base SHA goes in the PR body; a failed fetch is a blocked start, never a stale assumption (LESSON-093).
 - **Async**: Tokio everywhere. No blocking in async (use `spawn_blocking`).
 - **Storage / destructive CLI**: parameterized SQL; short transactions; no locks across `.await`; cleanup defaults to preview and requires explicit `--confirm`; global `--dry-run` is not consent (LESSON-085).
 - **Serialization**: Postcard required (not bincode). Any type that reaches postcard storage must stay **externally tagged**: postcard cannot deserialize `#[serde(tag = "...")]` internally-tagged enums, which made stored patterns unreadable (issue #831, LESSON-017). Internally tagged enums are fine for JSON-only wire types that never hit storage.
@@ -76,7 +78,7 @@ Details, evidence requirements, blocked protocol, definition of done: [`agent_do
 
 ## Workflow Traps (2026-10, full evidence in `agent_docs/LESSONS.md`)
 
-Before merges or releases, review LESSON-035 and LESSON-039...092. These cover
+Before merges or releases, review LESSON-035 and LESSON-039...093. These cover
 stale-tip/dependency loss, toolchain/test/CI-rollup failures, release event
 filtering, advisory databases, version state, publish-chain traps, Dependabot
 group bumps carrying a member that must be dropped (LESSON-077), self-suppressed

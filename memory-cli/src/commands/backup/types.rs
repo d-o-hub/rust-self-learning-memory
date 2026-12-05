@@ -62,6 +62,8 @@ pub struct BackupResult {
     pub path: String,
     pub format: String,
     pub compressed: bool,
+    /// Preview only: nothing was written to disk.
+    pub dry_run: bool,
     pub episodes_count: usize,
     pub patterns_count: usize,
     pub size_bytes: u64,
@@ -90,6 +92,12 @@ pub struct BackupInfo {
 #[derive(Debug, Serialize)]
 pub struct RestoreResult {
     pub backup_id: String,
+    /// Preview only: nothing was written to storage.
+    pub dry_run: bool,
+    /// Records the archive offers and the destination does not conflict on.
+    pub episodes_planned: usize,
+    /// Records kept in the destination because `--force` was not passed.
+    pub episodes_skipped: usize,
     pub episodes_restored: usize,
     pub patterns_restored: usize,
     pub duration_ms: u64,
@@ -183,10 +191,19 @@ impl Output for RestoreResult {
     fn write_human<W: std::io::Write>(&self, mut writer: W) -> anyhow::Result<()> {
         use colored::*;
 
-        writeln!(writer, "{}", "Restore Complete".bold().green())?;
+        if self.dry_run {
+            writeln!(writer, "{}", "Restore Preview".bold().yellow())?;
+        } else {
+            writeln!(writer, "{}", "Restore Complete".bold().green())?;
+        }
         writeln!(writer, "{}", "─".repeat(40))?;
         writeln!(writer, "Backup ID: {}", self.backup_id.cyan())?;
-        writeln!(writer, "Episodes Restored: {}", self.episodes_restored)?;
+        if self.dry_run {
+            writeln!(writer, "Episodes Planned: {}", self.episodes_planned)?;
+        } else {
+            writeln!(writer, "Episodes Restored: {}", self.episodes_restored)?;
+        }
+        writeln!(writer, "Episodes Skipped: {}", self.episodes_skipped)?;
         writeln!(writer, "Patterns Restored: {}", self.patterns_restored)?;
         writeln!(writer, "Duration: {}ms", self.duration_ms)?;
 
@@ -242,6 +259,7 @@ mod tests {
             path: "/tmp/backup.json".to_string(),
             format: "Json".to_string(),
             compressed: false,
+            dry_run: false,
             episodes_count: 10,
             patterns_count: 5,
             size_bytes: 1024,
@@ -266,6 +284,7 @@ mod tests {
             path: "/tmp/backup.json.gz".to_string(),
             format: "Json".to_string(),
             compressed: true,
+            dry_run: false,
             episodes_count: 0,
             patterns_count: 0,
             size_bytes: 512,
@@ -322,6 +341,9 @@ mod tests {
     fn test_restore_result_success() {
         let result = RestoreResult {
             backup_id: "backup-restore-123".to_string(),
+            dry_run: false,
+            episodes_planned: 10,
+            episodes_skipped: 0,
             episodes_restored: 10,
             patterns_restored: 5,
             duration_ms: 200,
@@ -338,9 +360,38 @@ mod tests {
     }
 
     #[test]
+    fn test_restore_result_preview() {
+        let result = RestoreResult {
+            backup_id: "backup-preview-123".to_string(),
+            dry_run: true,
+            episodes_planned: 3,
+            episodes_skipped: 1,
+            episodes_restored: 0,
+            patterns_restored: 0,
+            duration_ms: 5,
+            errors: vec![],
+        };
+
+        let mut buffer = Vec::new();
+        result.write_human(&mut buffer).unwrap();
+        let output = String::from_utf8(buffer).unwrap();
+
+        assert!(output.contains("Restore Preview"));
+        assert!(output.contains("Episodes Planned: 3"));
+        assert!(output.contains("Episodes Skipped: 1"));
+        assert!(
+            !output.contains("Episodes Restored"),
+            "a preview reports the plan, not a restore"
+        );
+    }
+
+    #[test]
     fn test_restore_result_with_errors() {
         let result = RestoreResult {
             backup_id: "backup-restore-456".to_string(),
+            dry_run: false,
+            episodes_planned: 5,
+            episodes_skipped: 0,
             episodes_restored: 5,
             patterns_restored: 0,
             duration_ms: 100,

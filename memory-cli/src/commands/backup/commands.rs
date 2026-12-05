@@ -10,15 +10,14 @@ use crate::output::OutputFormat;
 
 use super::types::*;
 
-pub async fn create_backup(
+pub(super) async fn plan_create(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
-    format: OutputFormat,
     path: PathBuf,
     backup_format: BackupFormat,
     _compress: bool,
-    _dry_run: bool,
-) -> anyhow::Result<()> {
+    dry_run: bool,
+) -> anyhow::Result<BackupResult> {
     let start_time = std::time::Instant::now();
 
     // Get all episodes - use max limit for backup
@@ -63,10 +62,12 @@ pub async fn create_backup(
         }
     };
 
-    // Ensure parent directory exists
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).await?;
+    // A preview must not touch the filesystem: no archive, no parent directory.
+    if !dry_run {
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                fs::create_dir_all(parent).await?;
+            }
         }
     }
 
@@ -86,14 +87,25 @@ pub async fn create_backup(
         path
     };
 
-    // Write backup file
-    fs::write(&backup_path, &content).await?;
+    // Publish atomically: a failed export leaves an existing archive intact.
+    if !dry_run {
+        let staged = backup_path.with_extension(format!(
+            "{}.tmp",
+            backup_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("archive")
+        ));
+        fs::write(&staged, &content).await?;
+        fs::rename(&staged, &backup_path).await?;
+    }
 
     let result = BackupResult {
         backup_id,
         path: backup_path.to_string_lossy().to_string(),
         format: format!("{:?}", backup_format),
         compressed: false,
+        dry_run,
         episodes_count: episodes.len(),
         patterns_count: patterns.len(),
         size_bytes: content.len() as u64,
@@ -102,6 +114,20 @@ pub async fn create_backup(
         timestamp: chrono::Utc::now().to_rfc3339(),
     };
 
+    Ok(result)
+}
+
+/// Create (or preview, with `dry_run`) a backup archive.
+pub async fn create_backup(
+    memory: &do_memory_core::SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+    path: PathBuf,
+    backup_format: BackupFormat,
+    compress: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let result = plan_create(memory, config, path, backup_format, compress, dry_run).await?;
     format.print_output(&result)?;
     Ok(())
 }
@@ -148,70 +174,85 @@ pub async fn list_backups(
     Ok(())
 }
 
-pub async fn restore_backup(
+pub(super) async fn plan_restore(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
-    format: OutputFormat,
     path: PathBuf,
     backup_id: String,
-    _force: bool,
-    _dry_run: bool,
-) -> anyhow::Result<()> {
+    force: bool,
+    dry_run: bool,
+) -> anyhow::Result<RestoreResult> {
     let start_time = std::time::Instant::now();
 
     let content = fs::read_to_string(&path).await?;
 
+    // Validate the whole archive before the first write: a malformed record
+    // fails the restore instead of importing a prefix of it.
+    let data: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|error| anyhow::anyhow!("invalid backup JSON: {error}"))?;
+    let raw_episodes = data
+        .get("episodes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("archive has no `episodes` array"))?;
+
+    let mut episodes = Vec::new();
+    for raw in raw_episodes {
+        episodes.push(
+            serde_json::from_value::<do_memory_core::Episode>(raw.clone()).map_err(|error| {
+                anyhow::anyhow!("archive contains an invalid episode record: {error}")
+            })?,
+        );
+    }
+
+    // Resolve ID conflicts against the destination before mutating it.
+    let mut planned = Vec::new();
+    let mut skipped = 0usize;
+    for episode in episodes {
+        let existing = memory.get_episode(episode.episode_id).await.is_ok();
+        match (existing, force) {
+            (true, false) => skipped += 1,
+            _ => planned.push(episode),
+        }
+    }
+
     let mut errors = Vec::new();
     let mut episodes_restored = 0usize;
-    let mut patterns_restored = 0usize;
+    let patterns_restored = 0usize;
 
-    // Parse backup content
-    let data: Result<serde_json::Value, _> = serde_json::from_str(&content);
-    let episodes = data
-        .as_ref()
-        .ok()
-        .and_then(|e| e.get("episodes").and_then(|ep| ep.as_array()));
-
-    for episode in episodes.into_iter().flatten() {
-        match serde_json::from_value::<do_memory_core::Episode>(episode.clone()) {
-            Ok(ep) => {
-                // Store episode in available backends
-                let mut stored = false;
-
-                // Try Turso storage first (durable)
-                if let Some(turso) = memory.turso_storage() {
-                    if turso.store_episode(&ep).await.is_err() {
-                        errors.push(format!(
-                            "Failed to restore episode {} to Turso",
-                            ep.episode_id
-                        ));
-                    } else {
-                        stored = true;
-                    }
-                }
-
-                // Try cache storage (fast access)
-                if let Some(cache) = memory.cache_storage() {
-                    if cache.store_episode(&ep).await.is_err() {
-                        errors.push(format!(
-                            "Failed to restore episode {} to cache",
-                            ep.episode_id
-                        ));
-                    }
-                }
-
-                if stored {
-                    episodes_restored += 1;
-                }
+    for episode in planned.iter().filter(|_| !dry_run) {
+        // Store in every available backend; both are upserts, which is why the
+        // conflict decision above must happen before this loop.
+        let mut stored = false;
+        if let Some(turso) = memory.turso_storage() {
+            if turso.store_episode(episode).await.is_err() {
+                errors.push(format!(
+                    "Failed to restore episode {} to Turso",
+                    episode.episode_id
+                ));
+            } else {
+                stored = true;
             }
-            Err(e) => {
-                errors.push(format!("Failed to parse episode: {}", e));
+        }
+        if let Some(cache) = memory.cache_storage() {
+            if cache.store_episode(episode).await.is_err() {
+                errors.push(format!(
+                    "Failed to restore episode {} to cache",
+                    episode.episode_id
+                ));
+            } else {
+                stored = true;
             }
+        }
+        if stored {
+            episodes_restored += 1;
         }
     }
 
     let result = RestoreResult {
         backup_id,
+        dry_run,
+        episodes_planned: planned.len(),
+        episodes_skipped: skipped,
         episodes_restored,
         patterns_restored,
         #[expect(clippy::cast_possible_truncation)]
@@ -219,6 +260,20 @@ pub async fn restore_backup(
         errors,
     };
 
+    Ok(result)
+}
+
+/// Restore (or preview, with `dry_run`) an archive into the destination.
+pub async fn restore_backup(
+    memory: &do_memory_core::SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+    path: PathBuf,
+    backup_id: String,
+    force: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let result = plan_restore(memory, config, path, backup_id, force, dry_run).await?;
     format.print_output(&result)?;
     Ok(())
 }

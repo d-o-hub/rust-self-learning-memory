@@ -1,6 +1,7 @@
 //! Core tool definitions extracted from builder.rs to maintain ≤500 LOC invariant.
 
 use crate::server::recall_rule::with_recall_rule;
+use crate::server::shared_tool_descriptions::query_memory_description;
 use crate::types::Tool;
 use serde_json::json;
 
@@ -10,9 +11,7 @@ pub(super) fn create_core_tools() -> Vec<Tool> {
         // Memory query
         Tool::new(
             "query_memory".to_string(),
-            with_recall_rule(
-                "Query episodic memory for relevant past experiences and learned patterns",
-            ),
+            query_memory_description(),
             json!({
                 "type": "object",
                 "properties": {

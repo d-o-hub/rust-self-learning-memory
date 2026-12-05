@@ -3,8 +3,10 @@
 //! This module contains the `create_default_tools()` function that defines
 //! the core MCP tools for the memory system (querying, patterns, monitoring, embeddings).
 
-use crate::server::recall_rule::with_recall_rule;
 use crate::server::recommendation_tool_definitions;
+use crate::server::shared_tool_descriptions::{
+    query_memory_description, search_patterns_description,
+};
 use crate::types::Tool;
 use serde_json::json;
 
@@ -15,9 +17,7 @@ use serde_json::json;
 pub fn create_default_tools() -> Vec<Tool> {
     let mut tools = vec![Tool::new(
         "query_memory".to_string(),
-        with_recall_rule(
-            "Query episodic memory for relevant past experiences and learned patterns",
-        ),
+        query_memory_description(),
         json!({
             "type": "object",
             "properties": {
@@ -130,9 +130,7 @@ pub fn create_default_tools() -> Vec<Tool> {
     // Pattern search tool
     tools.push(Tool::new(
         "search_patterns".to_string(),
-        with_recall_rule(
-            "Search for patterns semantically similar to a query using multi-signal ranking",
-        ),
+        search_patterns_description(),
         json!({
             "type": "object",
             "properties": {

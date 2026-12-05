@@ -3,6 +3,7 @@
 //! Core tools are defined in `builder_core.rs`. Both files extracted
 //! from `definitions.rs` to maintain the ≤500 LOC invariant.
 
+use crate::server::shared_tool_descriptions::search_patterns_description;
 use crate::types::Tool;
 use serde_json::json;
 
@@ -30,8 +31,7 @@ pub(super) fn create_additional_extended_tools() -> Vec<Tool> {
         // Pattern search tool
         Tool::new(
             "search_patterns".to_string(),
-            "Search for patterns semantically similar to a query using multi-signal ranking"
-                .to_string(),
+            search_patterns_description(),
             json!({
                 "type": "object",
                 "properties": {

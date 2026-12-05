@@ -4,6 +4,9 @@
 //! the core MCP tools for the memory system (querying, patterns, monitoring, embeddings).
 
 use crate::server::recommendation_tool_definitions;
+use crate::server::shared_tool_descriptions::{
+    query_memory_description, search_patterns_description,
+};
 use crate::types::Tool;
 use serde_json::json;
 
@@ -14,7 +17,7 @@ use serde_json::json;
 pub fn create_default_tools() -> Vec<Tool> {
     let mut tools = vec![Tool::new(
         "query_memory".to_string(),
-        "Query episodic memory for relevant past experiences and learned patterns".to_string(),
+        query_memory_description(),
         json!({
             "type": "object",
             "properties": {
@@ -127,8 +130,7 @@ pub fn create_default_tools() -> Vec<Tool> {
     // Pattern search tool
     tools.push(Tool::new(
         "search_patterns".to_string(),
-        "Search for patterns semantically similar to a query using multi-signal ranking"
-            .to_string(),
+        search_patterns_description(),
         json!({
             "type": "object",
             "properties": {

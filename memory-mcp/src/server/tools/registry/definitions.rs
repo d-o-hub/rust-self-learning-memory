@@ -75,6 +75,54 @@ mod tests {
         assert!(registry.total_tool_count() > registry.get_core_tools().len());
     }
 
+    /// Every tool that reads past work carries the standing recall rule, in
+    /// every registry that advertises it. A recall tool without the rule is
+    /// the failure this guards: the store is then only searched when the model
+    /// happens to decide to search it.
+    #[test]
+    fn recall_tools_carry_the_standing_recall_rule() {
+        use crate::server::recall_rule::STANDING_RECALL_RULE;
+
+        let recall_tools = [
+            "query_memory",
+            "get_episode",
+            "search_patterns",
+            "recommend_patterns",
+            "recommend_playbook",
+        ];
+        let registries = [
+            crate::server::tool_definitions::create_default_tools(),
+            super::builder::create_additional_extended_tools(),
+            super::builder_core::create_core_tools(),
+        ];
+
+        let mut checked = 0;
+        for tools in registries {
+            for tool in &tools {
+                if !recall_tools.contains(&tool.name.as_str()) {
+                    continue;
+                }
+                checked += 1;
+                assert!(
+                    tool.description.ends_with(STANDING_RECALL_RULE),
+                    "recall tool '{}' does not end with the standing recall rule",
+                    tool.name
+                );
+                assert_eq!(
+                    tool.description.matches(STANDING_RECALL_RULE).count(),
+                    1,
+                    "recall tool '{}' repeats the standing recall rule",
+                    tool.name
+                );
+            }
+        }
+
+        assert!(
+            checked >= recall_tools.len(),
+            "expected every recall tool in at least one registry, checked {checked}"
+        );
+    }
+
     /// Every tool advertised by both registries must be textually identical
     /// (name, description, and input_schema). ADR-080 adds `episode_id` to the
     /// recommendation tools, so they are built from shared constructors to

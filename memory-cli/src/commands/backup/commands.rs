@@ -342,9 +342,17 @@ mod tests {
         })
     }
 
-    /// A private scratch directory; `memory-cli` has no `tempfile` dev-dependency.
+    /// A private scratch directory inside the build tree.
+    ///
+    /// `memory-cli` has no `tempfile` dev-dependency, and the process-wide temp
+    /// directory is the wrong place for fixtures: the build tree is already
+    /// git-ignored and unique per checkout.
     fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rslm-backup-{}", Uuid::new_v4()));
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("target")
+            .join("backup-test-scratch")
+            .join(Uuid::new_v4().to_string());
         std::fs::create_dir_all(&dir).expect("scratch directory");
         dir
     }

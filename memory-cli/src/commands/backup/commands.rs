@@ -10,15 +10,14 @@ use crate::output::OutputFormat;
 
 use super::types::*;
 
-pub async fn create_backup(
+async fn plan_create(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
-    format: OutputFormat,
     path: PathBuf,
     backup_format: BackupFormat,
     _compress: bool,
-    _dry_run: bool,
-) -> anyhow::Result<()> {
+    dry_run: bool,
+) -> anyhow::Result<BackupResult> {
     let start_time = std::time::Instant::now();
 
     // Get all episodes - use max limit for backup
@@ -63,10 +62,12 @@ pub async fn create_backup(
         }
     };
 
-    // Ensure parent directory exists
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).await?;
+    // A preview must not touch the filesystem: no archive, no parent directory.
+    if !dry_run {
+        if let Some(parent) = path.parent() {
+            if !parent.exists() {
+                fs::create_dir_all(parent).await?;
+            }
         }
     }
 
@@ -86,14 +87,25 @@ pub async fn create_backup(
         path
     };
 
-    // Write backup file
-    fs::write(&backup_path, &content).await?;
+    // Publish atomically: a failed export leaves an existing archive intact.
+    if !dry_run {
+        let staged = backup_path.with_extension(format!(
+            "{}.tmp",
+            backup_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("archive")
+        ));
+        fs::write(&staged, &content).await?;
+        fs::rename(&staged, &backup_path).await?;
+    }
 
     let result = BackupResult {
         backup_id,
         path: backup_path.to_string_lossy().to_string(),
         format: format!("{:?}", backup_format),
         compressed: false,
+        dry_run,
         episodes_count: episodes.len(),
         patterns_count: patterns.len(),
         size_bytes: content.len() as u64,
@@ -102,6 +114,20 @@ pub async fn create_backup(
         timestamp: chrono::Utc::now().to_rfc3339(),
     };
 
+    Ok(result)
+}
+
+/// Create (or preview, with `dry_run`) a backup archive.
+pub async fn create_backup(
+    memory: &do_memory_core::SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+    path: PathBuf,
+    backup_format: BackupFormat,
+    compress: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let result = plan_create(memory, config, path, backup_format, compress, dry_run).await?;
     format.print_output(&result)?;
     Ok(())
 }
@@ -148,70 +174,83 @@ pub async fn list_backups(
     Ok(())
 }
 
-pub async fn restore_backup(
+async fn plan_restore(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
-    format: OutputFormat,
     path: PathBuf,
     backup_id: String,
-    _force: bool,
-    _dry_run: bool,
-) -> anyhow::Result<()> {
+    force: bool,
+    dry_run: bool,
+) -> anyhow::Result<RestoreResult> {
     let start_time = std::time::Instant::now();
 
     let content = fs::read_to_string(&path).await?;
 
+    // Validate the whole archive before the first write: a malformed record
+    // fails the restore instead of importing a prefix of it.
+    let data: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|error| anyhow::anyhow!("invalid backup JSON: {error}"))?;
+    let raw_episodes = data
+        .get("episodes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("archive has no `episodes` array"))?;
+
+    let mut episodes = Vec::new();
+    for raw in raw_episodes {
+        episodes.push(
+            serde_json::from_value::<do_memory_core::Episode>(raw.clone()).map_err(|error| {
+                anyhow::anyhow!("archive contains an invalid episode record: {error}")
+            })?,
+        );
+    }
+
+    // Resolve ID conflicts against the destination before mutating it.
+    let mut planned = Vec::new();
+    let mut skipped = 0usize;
+    for episode in episodes {
+        let existing = memory.get_episode(episode.episode_id).await.is_ok();
+        match (existing, force) {
+            (true, false) => skipped += 1,
+            _ => planned.push(episode),
+        }
+    }
+
     let mut errors = Vec::new();
     let mut episodes_restored = 0usize;
-    let mut patterns_restored = 0usize;
+    let patterns_restored = 0usize;
 
-    // Parse backup content
-    let data: Result<serde_json::Value, _> = serde_json::from_str(&content);
-    let episodes = data
-        .as_ref()
-        .ok()
-        .and_then(|e| e.get("episodes").and_then(|ep| ep.as_array()));
-
-    for episode in episodes.into_iter().flatten() {
-        match serde_json::from_value::<do_memory_core::Episode>(episode.clone()) {
-            Ok(ep) => {
-                // Store episode in available backends
-                let mut stored = false;
-
-                // Try Turso storage first (durable)
-                if let Some(turso) = memory.turso_storage() {
-                    if turso.store_episode(&ep).await.is_err() {
-                        errors.push(format!(
-                            "Failed to restore episode {} to Turso",
-                            ep.episode_id
-                        ));
-                    } else {
-                        stored = true;
-                    }
-                }
-
-                // Try cache storage (fast access)
-                if let Some(cache) = memory.cache_storage() {
-                    if cache.store_episode(&ep).await.is_err() {
-                        errors.push(format!(
-                            "Failed to restore episode {} to cache",
-                            ep.episode_id
-                        ));
-                    }
-                }
-
-                if stored {
-                    episodes_restored += 1;
-                }
+    for episode in planned.iter().filter(|_| !dry_run) {
+        // Store in every available backend; both are upserts, which is why the
+        // conflict decision above must happen before this loop.
+        let mut stored = false;
+        if let Some(turso) = memory.turso_storage() {
+            if turso.store_episode(episode).await.is_err() {
+                errors.push(format!(
+                    "Failed to restore episode {} to Turso",
+                    episode.episode_id
+                ));
+            } else {
+                stored = true;
             }
-            Err(e) => {
-                errors.push(format!("Failed to parse episode: {}", e));
+        }
+        if let Some(cache) = memory.cache_storage() {
+            if cache.store_episode(episode).await.is_err() {
+                errors.push(format!(
+                    "Failed to restore episode {} to cache",
+                    episode.episode_id
+                ));
             }
+        }
+        if stored {
+            episodes_restored += 1;
         }
     }
 
     let result = RestoreResult {
         backup_id,
+        dry_run,
+        episodes_planned: planned.len(),
+        episodes_skipped: skipped,
         episodes_restored,
         patterns_restored,
         #[expect(clippy::cast_possible_truncation)]
@@ -219,6 +258,20 @@ pub async fn restore_backup(
         errors,
     };
 
+    Ok(result)
+}
+
+/// Restore (or preview, with `dry_run`) an archive into the destination.
+pub async fn restore_backup(
+    memory: &do_memory_core::SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+    path: PathBuf,
+    backup_id: String,
+    force: bool,
+    dry_run: bool,
+) -> anyhow::Result<()> {
+    let result = plan_restore(memory, config, path, backup_id, force, dry_run).await?;
     format.print_output(&result)?;
     Ok(())
 }
@@ -274,4 +327,159 @@ pub async fn verify_backup(
 
     format.print_output(&result)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use do_memory_core::{MemoryConfig, SelfLearningMemory, TaskContext, TaskType};
+
+    fn memory() -> SelfLearningMemory {
+        SelfLearningMemory::with_config(MemoryConfig {
+            quality_threshold: 0.0,
+            batch_config: None,
+            ..MemoryConfig::default()
+        })
+    }
+
+    /// A private scratch directory; `memory-cli` has no `tempfile` dev-dependency.
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rslm-backup-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_preview_writes_no_archive_and_creates_no_parent_directory() {
+        let memory = memory();
+        let dir = scratch();
+        let path = dir.join("nested/backup.json");
+
+        let preview = plan_create(
+            &memory,
+            &Config::default(),
+            path.clone(),
+            BackupFormat::Json,
+            false,
+            true,
+        )
+        .await
+        .expect("preview");
+        assert!(preview.dry_run);
+        assert!(!path.exists(), "a preview must not write the archive");
+        assert!(
+            !path.parent().expect("parent").exists(),
+            "a preview must not create the parent directory"
+        );
+
+        let written = plan_create(
+            &memory,
+            &Config::default(),
+            path.clone(),
+            BackupFormat::Json,
+            false,
+            false,
+        )
+        .await
+        .expect("export");
+        assert!(!written.dry_run);
+        assert!(path.is_file(), "a real export writes the archive");
+    }
+
+    #[tokio::test]
+    async fn a_conflicting_episode_is_preserved_without_force() {
+        let memory = memory();
+        let id = memory
+            .start_episode(
+                "seed".to_string(),
+                TaskContext::default(),
+                TaskType::Testing,
+            )
+            .await;
+        let episode = memory.get_episode(id).await.expect("seed episode");
+        let dir = scratch();
+        let archive = dir.join("backup.json");
+        std::fs::write(
+            &archive,
+            serde_json::json!({ "episodes": [episode] }).to_string(),
+        )
+        .expect("write archive");
+
+        let kept = plan_restore(
+            &memory,
+            &Config::default(),
+            archive.clone(),
+            "backup".to_string(),
+            false,
+            false,
+        )
+        .await
+        .expect("restore without force");
+        assert_eq!(
+            (kept.episodes_skipped, kept.episodes_planned),
+            (1, 0),
+            "a conflict is preserved by default"
+        );
+
+        let forced = plan_restore(
+            &memory,
+            &Config::default(),
+            archive,
+            "backup".to_string(),
+            true,
+            false,
+        )
+        .await
+        .expect("forced restore");
+        assert_eq!(
+            (forced.episodes_skipped, forced.episodes_planned),
+            (0, 1),
+            "--force replaces the conflicting record"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_preview_reports_but_does_not_import() {
+        let memory = memory();
+        let dir = scratch();
+        let archive = dir.join("empty.json");
+        std::fs::write(&archive, serde_json::json!({ "episodes": [] }).to_string())
+            .expect("write archive");
+
+        let preview = plan_restore(
+            &memory,
+            &Config::default(),
+            archive,
+            "backup".to_string(),
+            false,
+            true,
+        )
+        .await
+        .expect("preview");
+        assert!(preview.dry_run);
+        assert_eq!(preview.episodes_restored, 0, "a preview imports nothing");
+    }
+
+    #[tokio::test]
+    async fn an_archive_without_episodes_fails_before_writing() {
+        let memory = memory();
+        let dir = scratch();
+        let archive = dir.join("malformed.json");
+        std::fs::write(&archive, r#"{"patterns": []}"#).expect("write archive");
+
+        let error = plan_restore(
+            &memory,
+            &Config::default(),
+            archive,
+            "backup".to_string(),
+            false,
+            false,
+        )
+        .await
+        .expect_err("an archive without episodes is rejected");
+        assert!(
+            error.to_string().contains("episodes"),
+            "unexpected error: {error}"
+        );
+    }
 }

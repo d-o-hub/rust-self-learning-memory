@@ -2332,3 +2332,30 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
 - Fix: land the foundational PR first and rebase the rest, or combine inseparable
   changes into one PR; do not build a stack with `update-branch` (LESSON-082).
 - References: `agent_docs/git_workflow.md` parallel PR section.
+
+## LESSON-093: Work started on a stale `origin/main` strands its branches (2026-12-05)
+
+- Issue: a session opened and merged five PRs without ever fetching. The local
+  `main` was five merges behind, and three branches carrying fixes for seven open
+  issues were built on that old base. When `origin/main` was finally fetched, all
+  three rescued diffs failed `git apply --check`; reverse-apply failed too, so
+  none of them could be replayed mechanically, and one branch hit an add/add
+  conflict between two divergent runtimes of the same 200-line test file.
+- Root cause: no step in the working loop required a fetch before planning,
+  branching, or editing. `AGENTS.md` step 0 said "Prime" without naming a fetch,
+  and the skills that create worktrees started from whatever `main` happened to
+  be checked out.
+- Why it matters: stale work is invisible until it is expensive. A stale branch
+  reports `MERGEABLE` right up to the merge, then needs conflict surgery, and a
+  squash-merged tip cannot be replayed at all — the commits are gone and the
+  diff no longer applies.
+- Detection: `do-harness sync --format json` prints `behind` before work starts;
+  afterwards, `git merge-base --is-ancestor <branch> origin/main` and
+  `git apply --check <diff>` answer "is this work still landable?".
+- Fix: make the fetch the literal first action of every top-level request
+  (`AGENTS.md` invariant "Latest origin first", workflow step 0, the `harness`
+  and `git-worktree-manager` skills), and put the fetched base SHA in the PR
+  body so a stale base is visible in review rather than at merge time.
+- References: `AGENTS.md` Core Invariants / Complete Coding Workflow,
+  [`coding_workflow.md`](coding_workflow.md#0-prime),
+  `.agents/skills/harness/SKILL.md`, `.agents/skills/git-worktree-manager/SKILL.md`.

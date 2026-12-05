@@ -19,6 +19,30 @@ coding).
 - **Feedback**: `do-harness verify` — automated checks that fire after code
   changes. Computational output strictly supersedes LLM self-assessment.
 
+## Step 0: Refresh `origin/main` Before Any Change
+
+Run this before reading code for a change, before planning, and before creating
+a branch or worktree:
+
+```bash
+do-harness sync --format json      # fast-forwards a clean, strictly-behind main
+git fetch origin                   # fallback when the binary is unavailable
+```
+
+- Record the fetched base SHA and put it in the PR body.
+- A failed fetch (network, remote, config) blocks the start; it is never a
+  licence to reuse a base of unknown age.
+- `do-harness sync` never stashes, rebases, or resets: a dirty or diverged
+  checkout is refused (exit 1) and the refusal is the finding, not an obstacle
+  to work around.
+- Working in a worktree does not exempt the check: the shared object database
+  and refs are the ones that moved.
+
+Reason: a branch created against a stale base is `MERGEABLE` until the tip moves,
+then it needs conflict surgery — and a rescued diff stops applying at all
+(`git apply --check` and `--reverse --check` both fail). Three branches were
+stranded this way in one session (LESSON-093).
+
 ## Feedback Sensors
 Pinned harness version: `v0.7.0` (the newest upstream release). Signal sets defined in `do-harness.toml`:
 

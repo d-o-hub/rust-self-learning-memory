@@ -21,8 +21,20 @@ project/
 ## Core Commands
 
 ### Create Worktree
+
+**Precondition — refresh first.** Never branch from a local `main` of unknown
+age. Run `do-harness sync --format json` (fallback `git fetch origin`), then base
+the new worktree on the fetched `origin/main`. Worktrees share one object
+database and one set of refs, so a worktree created before the fetch is stale
+for every later command too. Record the base SHA in the PR body.
+
 ```bash
-# From existing branch
+do-harness sync --format json
+git worktree add -b feature/new ../worktrees/new-feature origin/main
+```
+
+```bash
+# From existing branch (rebase or merge origin/main before opening a PR)
 git worktree add ../worktrees/feature-name feature-branch
 
 # Create new branch

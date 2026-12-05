@@ -360,6 +360,32 @@ mod tests {
     }
 
     #[test]
+    fn test_restore_result_preview() {
+        let result = RestoreResult {
+            backup_id: "backup-preview-123".to_string(),
+            dry_run: true,
+            episodes_planned: 3,
+            episodes_skipped: 1,
+            episodes_restored: 0,
+            patterns_restored: 0,
+            duration_ms: 5,
+            errors: vec![],
+        };
+
+        let mut buffer = Vec::new();
+        result.write_human(&mut buffer).unwrap();
+        let output = String::from_utf8(buffer).unwrap();
+
+        assert!(output.contains("Restore Preview"));
+        assert!(output.contains("Episodes Planned: 3"));
+        assert!(output.contains("Episodes Skipped: 1"));
+        assert!(
+            !output.contains("Episodes Restored"),
+            "a preview reports the plan, not a restore"
+        );
+    }
+
+    #[test]
     fn test_restore_result_with_errors() {
         let result = RestoreResult {
             backup_id: "backup-restore-456".to_string(),

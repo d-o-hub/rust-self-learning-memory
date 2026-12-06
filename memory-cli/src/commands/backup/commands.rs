@@ -199,12 +199,11 @@ pub(super) async fn plan_restore(
     let archive_path = resolve::resolve(&path, &backup_id).await?;
     let archive = resolve::read(&archive_path).await?;
 
-    if let Some(header) = &archive.header {
-        if header.backup_id.to_string() != backup_id {
+    if let Some(found) = archive.backup_id() {
+        if found.to_string() != backup_id {
             bail!(
-                "{} holds backup {} (requested {backup_id})",
-                archive_path.display(),
-                header.backup_id
+                "{} holds backup {found} (requested {backup_id})",
+                archive_path.display()
             );
         }
     }

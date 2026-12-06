@@ -284,7 +284,7 @@ async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
         BackupFormat::Json,
         false,
         vec![record],
-        Vec::new(),
+        vec![super::tests_archive::pattern(vec![])],
     );
     std::fs::write(
         &archive,

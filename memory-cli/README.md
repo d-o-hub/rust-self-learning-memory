@@ -266,33 +266,42 @@ do-memory-cli health monitor --interval 30 --duration 300
 
 ### Backup and Restore
 
+An archive holds every episode in the authoritative store (paged, so a store
+larger than one query window or older than a year is included) together with
+the learned patterns, under the archive's envelope. `json`, `jsonl` and gzip
+are the supported encodings; each one restores what it advertises.
+
 #### Create Backup
 ```bash
-# Create JSON backup
-do-memory-cli backup create ./backups --format json --compress
+# Create a JSON archive in ./backups; the printed ID names it
+do-memory-cli backup create --path ./backups
 
-# Create SQL backup
-do-memory-cli backup create ./backups --format sql
+# Line-delimited and compressed archives restore the same contents
+do-memory-cli backup create --path ./backups --format jsonl --compress
 ```
 
 #### List Backups
 ```bash
-do-memory-cli backup list ./backups
+do-memory-cli backup list --path ./backups
 ```
 
 #### Restore from Backup
 ```bash
-# Restore specific backup
-do-memory-cli backup restore ./backups --backup-id backup_20251117_120000
+# Restore by archive ID from the directory
+do-memory-cli backup restore --path ./backups --backup-id <id>
 
-# Force restore (overwrite existing data)
-do-memory-cli backup restore ./backups --backup-id backup_20251117_120000 --force
+# Prefer the archive's records when they already exist in the destination
+do-memory-cli backup restore --path ./backups --backup-id <id> --force
 ```
 
 #### Verify Backup
 ```bash
-do-memory-cli backup verify ./backups --backup-id backup_20251117_120000
+do-memory-cli backup verify --path ./backups --backup-id <id>
 ```
+
+`verify` exits nonzero when the archive cannot be read, its envelope does not
+match the requested ID, or a record is malformed. `restore` refuses an invalid
+archive before the first write and exits nonzero when a write fails.
 
 ### Monitoring and Metrics
 

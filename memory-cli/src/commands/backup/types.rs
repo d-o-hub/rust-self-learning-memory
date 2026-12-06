@@ -13,7 +13,7 @@ pub enum BackupCommands {
         /// Backup destination path
         #[arg(short, long)]
         path: PathBuf,
-        /// Backup format (json, jsonl, sql)
+        /// Backup format (json, jsonl)
         #[arg(short, long, default_value = "json")]
         format: BackupFormat,
         /// Compress the backup
@@ -49,11 +49,21 @@ pub enum BackupCommands {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum BackupFormat {
     Json,
     Jsonl,
-    Sql,
+}
+
+impl BackupFormat {
+    /// Stable name used in envelopes, filenames and reports.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            BackupFormat::Json => "json",
+            BackupFormat::Jsonl => "jsonl",
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -109,6 +119,9 @@ pub struct VerifyResult {
     pub backup_id: String,
     pub is_valid: bool,
     pub issues: Vec<String>,
+    /// Conditions that do not invalidate the archive, such as a legacy file
+    /// with no envelope to compare identity against.
+    pub warnings: Vec<String>,
     pub episodes_count: usize,
     pub patterns_count: usize,
 }
@@ -239,6 +252,13 @@ impl Output for VerifyResult {
             writeln!(writer, "\nIssues Found ({}):", self.issues.len())?;
             for (i, issue) in self.issues.iter().enumerate() {
                 writeln!(writer, "{}. {}", i + 1, issue.red())?;
+            }
+        }
+
+        if !self.warnings.is_empty() {
+            writeln!(writer, "\nWarnings ({}):", self.warnings.len())?;
+            for (i, warning) in self.warnings.iter().enumerate() {
+                writeln!(writer, "{}. {}", i + 1, warning.yellow())?;
             }
         }
 
@@ -416,6 +436,7 @@ mod tests {
             backup_id: "verify-123".to_string(),
             is_valid: true,
             issues: vec![],
+            warnings: vec![],
             episodes_count: 10,
             patterns_count: 5,
         };
@@ -437,6 +458,7 @@ mod tests {
                 "Backup file is empty".to_string(),
                 "Invalid JSON format".to_string(),
             ],
+            warnings: vec![],
             episodes_count: 0,
             patterns_count: 0,
         };
@@ -454,7 +476,7 @@ mod tests {
     fn test_backup_format_value_enum() {
         // Test that BackupFormat implements ValueEnum
         let variants = BackupFormat::value_variants();
-        // Just check that we have 3 variants
-        assert_eq!(variants.len(), 3);
+        // `sql` is gone: only formats this build can restore are offered.
+        assert_eq!(variants.len(), 2);
     }
 }

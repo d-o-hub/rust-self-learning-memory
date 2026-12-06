@@ -311,3 +311,70 @@ async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
         "unexpected error: {error}"
     );
 }
+
+/// The double is test support, but its answers are part of the contract the
+/// failing paths rely on; exercise each one so the support code is not dead
+/// weight in the coverage report.
+#[tokio::test]
+async fn the_double_answers_every_implemented_method() {
+    let stub = stub(Behaviour::Empty);
+    let record = episode();
+    let pattern = super::tests_archive::pattern(vec![]);
+
+    stub.store_episode(&record).await.expect("store episode");
+    stub.store_pattern(&pattern).await.expect("store pattern");
+    assert!(
+        stub.get_episode(record.episode_id)
+            .await
+            .expect("get episode")
+            .is_none()
+    );
+    assert!(
+        stub.get_pattern(pattern.id())
+            .await
+            .expect("get pattern")
+            .is_none()
+    );
+    stub.delete_episode(record.episode_id)
+        .await
+        .expect("delete episode");
+    stub.store_heuristic(&Heuristic::new(
+        "a condition".to_string(),
+        "an action".to_string(),
+        0.5,
+    ))
+    .await
+    .expect("store heuristic");
+    assert!(
+        stub.get_heuristic(Uuid::new_v4())
+            .await
+            .expect("get heuristic")
+            .is_none()
+    );
+    assert_eq!(
+        stub.query_episodes_by_metadata("domain", "test", None)
+            .await
+            .expect("metadata query")
+            .len(),
+        0
+    );
+    stub.store_embedding("id", vec![0.0])
+        .await
+        .expect("store embedding");
+    assert!(
+        stub.get_embedding("id")
+            .await
+            .expect("get embedding")
+            .is_none()
+    );
+    assert!(!stub.delete_embedding("id").await.expect("delete embedding"));
+    stub.store_embeddings_batch(vec![("id".to_string(), vec![0.0])])
+        .await
+        .expect("store embeddings");
+    assert_eq!(
+        stub.get_embeddings_batch(&["id".to_string()])
+            .await
+            .expect("get embeddings"),
+        vec![None]
+    );
+}

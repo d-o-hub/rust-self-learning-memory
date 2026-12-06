@@ -44,7 +44,7 @@ async fn episode(memory: &SelfLearningMemory, task: &str) -> do_memory_core::Epi
     memory.get_episode(id).await.expect("episode")
 }
 
-fn pattern(evidence: Vec<Uuid>) -> Pattern {
+pub(super) fn pattern(evidence: Vec<Uuid>) -> Pattern {
     Pattern::ContextPattern {
         id: Uuid::new_v4(),
         context_features: vec!["rust".to_string()],

@@ -59,12 +59,13 @@ fn pattern(evidence: Vec<Uuid>) -> Pattern {
 async fn validate_reports_duplicates_version_and_counts() {
     let memory = blank();
     let record = episode(&memory, "duplicate me").await;
+    let repeated = pattern(vec![]);
     let mut archive = Archive::new(
         Uuid::new_v4(),
         BackupFormat::Json,
         false,
         vec![record.clone(), record.clone()],
-        vec![pattern(vec![]), pattern(vec![])],
+        vec![repeated.clone(), repeated],
     );
     let header = archive.header.as_mut().expect("envelope");
     header.version = ARCHIVE_VERSION + 7;
@@ -131,6 +132,20 @@ fn decode_rejects_records_it_cannot_read() {
         serde_json::json!({"note": "no envelope"}),
         serde_json::json!({"pattern": {"not": "a pattern"}})
     );
+    let json_patterns = serde_json::json!({
+        "episodes": [],
+        "patterns": [{"broken": true}],
+    });
+    let invalid_json_pattern = format!(
+        "{:#}",
+        super::archive::decode(json_patterns.to_string().as_bytes())
+            .expect_err("an invalid pattern in a JSON archive is rejected")
+    );
+    assert!(
+        invalid_json_pattern.contains("invalid pattern record"),
+        "{invalid_json_pattern}"
+    );
+
     let invalid_pattern = format!(
         "{:#}",
         super::archive::decode(bad_pattern.as_bytes()).expect_err("an invalid pattern is rejected")
@@ -313,6 +328,18 @@ fn the_human_verify_report_prints_warnings() {
     let output = String::from_utf8(buffer).expect("utf8");
     assert!(output.contains("Warnings (1)"), "{output}");
     assert!(output.contains("no envelope"), "{output}");
+}
+
+#[test]
+fn a_legacy_archive_can_be_re_encoded() {
+    let legacy = super::archive::decode(br#"{"episodes": []}"#).expect("legacy decode");
+    assert!(legacy.header.is_none());
+    let encoded = legacy
+        .encode(BackupFormat::Json, false)
+        .expect("re-encode a header-less archive");
+    let decoded = super::archive::decode(&encoded).expect("decode the re-encoded archive");
+    assert!(decoded.header.is_none());
+    assert!(decoded.episodes.is_empty());
 }
 
 #[test]

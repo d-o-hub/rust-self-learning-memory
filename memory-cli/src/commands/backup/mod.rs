@@ -9,6 +9,8 @@ mod tests;
 #[cfg(test)]
 mod tests_archive;
 #[cfg(test)]
+mod tests_backend;
+#[cfg(test)]
 mod tests_roundtrip;
 mod types;
 

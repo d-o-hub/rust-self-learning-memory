@@ -1,0 +1,313 @@
+//! Export and restore against a backend that misbehaves on purpose.
+//!
+//! The guards in `export.rs` exist for backends this workspace does not ship:
+//! one that cannot page, one that repeats a page, one that pages forever, and
+//! one whose writes fail. Testing them with a real store is impossible, so this
+//! double answers exactly as much of [`StorageBackend`] as those paths touch.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use do_memory_core::{
+    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, SelfLearningMemory,
+    StorageBackend, StorageBackendCapabilities, TaskContext, TaskType,
+};
+use uuid::Uuid;
+
+use super::commands::{plan_create, restore_backup};
+use super::types::BackupFormat;
+use crate::config::Config;
+use crate::output::OutputFormat;
+
+/// How the double should answer the episode queries.
+#[derive(Clone, Copy, PartialEq)]
+enum Behaviour {
+    /// Paged query reports `CapabilityUnavailable`; the window holds `records`.
+    CannotPage { records: usize },
+    /// Every page is identical, so the keyset loop never advances.
+    RepeatsTheSamePage,
+    /// Every page advances forever.
+    PagesForever,
+    /// The paged query fails.
+    PagedQueryFails,
+    /// Paged query works and the store is empty.
+    Empty,
+}
+
+struct Stub {
+    behaviour: Behaviour,
+    episode_writes: AtomicUsize,
+    pattern_writes: AtomicUsize,
+    fail_writes: bool,
+}
+
+#[async_trait]
+impl StorageBackend for Stub {
+    async fn store_episode(&self, _episode: &Episode) -> do_memory_core::Result<()> {
+        self.episode_writes.fetch_add(1, Ordering::SeqCst);
+        if self.fail_writes {
+            return Err(Error::Storage("stub refused the episode write".to_string()));
+        }
+        Ok(())
+    }
+
+    async fn store_pattern(&self, _pattern: &Pattern) -> do_memory_core::Result<()> {
+        self.pattern_writes.fetch_add(1, Ordering::SeqCst);
+        if self.fail_writes {
+            return Err(Error::Storage("stub refused the pattern write".to_string()));
+        }
+        Ok(())
+    }
+
+    async fn get_episode(&self, _id: Uuid) -> do_memory_core::Result<Option<Episode>> {
+        Ok(None)
+    }
+
+    async fn get_pattern(
+        &self,
+        _id: do_memory_core::PatternId,
+    ) -> do_memory_core::Result<Option<Pattern>> {
+        Ok(None)
+    }
+
+    async fn delete_episode(&self, _id: Uuid) -> do_memory_core::Result<()> {
+        Ok(())
+    }
+
+    async fn store_heuristic(&self, _heuristic: &Heuristic) -> do_memory_core::Result<()> {
+        Ok(())
+    }
+
+    async fn get_heuristic(&self, _id: Uuid) -> do_memory_core::Result<Option<Heuristic>> {
+        Ok(None)
+    }
+
+    async fn query_episodes_since(
+        &self,
+        _since: chrono::DateTime<chrono::Utc>,
+        limit: Option<usize>,
+    ) -> do_memory_core::Result<Vec<Episode>> {
+        let requested = limit.unwrap_or(100).min(MAX_QUERY_LIMIT);
+        let records = match self.behaviour {
+            Behaviour::CannotPage { records } => records,
+            _ => 0,
+        };
+        let mut episodes = Vec::new();
+        for _ in 0..records.min(requested) {
+            episodes.push(episode());
+        }
+        Ok(episodes)
+    }
+
+    async fn query_episodes_modified_since_paged(
+        &self,
+        _since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        _limit: Option<usize>,
+    ) -> do_memory_core::Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
+        match self.behaviour {
+            Behaviour::CannotPage { .. } => Err(Error::capability_unavailable("paged query")),
+            Behaviour::PagedQueryFails => {
+                Err(Error::Storage("stub paged query failed".to_string()))
+            }
+            Behaviour::Empty => Ok(Vec::new()),
+            Behaviour::RepeatsTheSamePage => {
+                let mut repeated = episode();
+                repeated.episode_id = Uuid::nil();
+                Ok(vec![(repeated, chrono::DateTime::<chrono::Utc>::default())])
+            }
+            Behaviour::PagesForever => {
+                // A new tuple every time, so only the page ceiling stops it.
+                let offset = cursor.map(|(at, _)| at).unwrap_or_else(chrono::Utc::now);
+                Ok(vec![(episode(), offset + chrono::Duration::seconds(1))])
+            }
+        }
+    }
+
+    async fn query_episodes_by_metadata(
+        &self,
+        _key: &str,
+        _value: &str,
+        _limit: Option<usize>,
+    ) -> do_memory_core::Result<Vec<Episode>> {
+        Ok(Vec::new())
+    }
+
+    async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> do_memory_core::Result<()> {
+        Ok(())
+    }
+
+    async fn get_embedding(&self, _id: &str) -> do_memory_core::Result<Option<Vec<f32>>> {
+        Ok(None)
+    }
+
+    async fn delete_embedding(&self, _id: &str) -> do_memory_core::Result<bool> {
+        Ok(false)
+    }
+
+    async fn store_embeddings_batch(
+        &self,
+        _embeddings: Vec<(String, Vec<f32>)>,
+    ) -> do_memory_core::Result<()> {
+        Ok(())
+    }
+
+    async fn get_embeddings_batch(
+        &self,
+        ids: &[String],
+    ) -> do_memory_core::Result<Vec<Option<Vec<f32>>>> {
+        Ok(vec![None; ids.len()])
+    }
+}
+
+impl StorageBackendCapabilities for Stub {}
+
+fn episode() -> Episode {
+    Episode::new(
+        "a task".to_string(),
+        TaskContext::default(),
+        TaskType::Testing,
+    )
+}
+
+fn memory_with(stub: Arc<Stub>) -> SelfLearningMemory {
+    let backend: Arc<dyn StorageBackend> = stub;
+    SelfLearningMemory::with_storage(
+        MemoryConfig {
+            quality_threshold: 0.0,
+            batch_config: None,
+            ..MemoryConfig::default()
+        },
+        Arc::clone(&backend),
+        backend,
+    )
+}
+
+fn stub(behaviour: Behaviour) -> Arc<Stub> {
+    Arc::new(Stub {
+        behaviour,
+        episode_writes: AtomicUsize::new(0),
+        pattern_writes: AtomicUsize::new(0),
+        fail_writes: false,
+    })
+}
+
+fn scratch() -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("target")
+        .join("backup-archive-stub")
+        .join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).expect("scratch directory");
+    dir
+}
+
+async fn export(behaviour: Behaviour) -> anyhow::Result<super::types::BackupResult> {
+    plan_create(
+        &memory_with(stub(behaviour)),
+        &Config::default(),
+        scratch(),
+        BackupFormat::Json,
+        false,
+        true,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_export_accepts_a_window_that_is_not_full() {
+    let exported = export(Behaviour::CannotPage { records: 3 })
+        .await
+        .expect("a short window is complete");
+    assert_eq!(exported.episodes_count, 3);
+}
+
+#[tokio::test]
+async fn an_export_refuses_a_full_window_from_a_backend_that_cannot_page() {
+    let error = export(Behaviour::CannotPage {
+        records: MAX_QUERY_LIMIT,
+    })
+    .await
+    .expect_err("a full window may be truncated");
+    assert!(
+        error.to_string().contains("cannot page"),
+        "unexpected error: {error}"
+    );
+}
+
+#[tokio::test]
+async fn an_export_refuses_a_repeated_page_and_the_page_ceiling() {
+    let repeated = export(Behaviour::RepeatsTheSamePage)
+        .await
+        .expect_err("a page that never advances is a loop");
+    assert!(
+        repeated.to_string().contains("same page twice"),
+        "unexpected error: {repeated}"
+    );
+
+    let forever = export(Behaviour::PagesForever)
+        .await
+        .expect_err("the page ceiling stops an endless backend");
+    assert!(
+        forever.to_string().contains("pages"),
+        "unexpected error: {forever}"
+    );
+}
+
+#[tokio::test]
+async fn an_export_reports_a_paged_query_failure() {
+    let error = export(Behaviour::PagedQueryFails)
+        .await
+        .expect_err("a failing backend is reported");
+    assert!(
+        format!("{error:#}").contains("query episodes"),
+        "unexpected error: {error:#}"
+    );
+}
+
+#[tokio::test]
+async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
+    let dir = scratch();
+    let stub = Arc::new(Stub {
+        behaviour: Behaviour::Empty,
+        episode_writes: AtomicUsize::new(0),
+        pattern_writes: AtomicUsize::new(0),
+        fail_writes: true,
+    });
+    let memory = memory_with(stub);
+
+    let archive = dir.join("failing.json");
+    let record = episode();
+    let mut archive_body = super::archive::Archive::new(
+        Uuid::new_v4(),
+        BackupFormat::Json,
+        false,
+        vec![record],
+        Vec::new(),
+    );
+    std::fs::write(
+        &archive,
+        archive_body
+            .encode(BackupFormat::Json, false)
+            .expect("encode"),
+    )
+    .expect("write archive");
+    let id = archive_body.header.take().expect("envelope").backup_id;
+
+    let error = restore_backup(
+        &memory,
+        &Config::default(),
+        OutputFormat::Json,
+        archive,
+        id.to_string(),
+        false,
+        false,
+    )
+    .await
+    .expect_err("a failed write must not look like success");
+    assert!(
+        error.to_string().contains("error(s)"),
+        "unexpected error: {error}"
+    );
+}

@@ -290,6 +290,24 @@ async fn verify_reports_a_mismatched_id_and_accepts_legacy_files() {
     .expect("a legacy archive is valid, with a warning");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn resolve_reports_a_path_that_is_neither_file_nor_directory() {
+    let dir = scratch();
+    let dangling = dir.join("dangling");
+    // A symlink to nothing exists as a path but is neither a file nor a dir.
+    std::os::unix::fs::symlink(dir.join("missing"), &dangling).expect("create symlink");
+    let error = super::resolve::resolve(&dangling, &Uuid::new_v4().to_string())
+        .await
+        .expect_err("a dangling link names no archive");
+    assert!(
+        error
+            .to_string()
+            .contains("expected a directory of archives"),
+        "unexpected error: {error}"
+    );
+}
+
 #[tokio::test]
 async fn resolve_reports_legacy_files_and_empty_directories() {
     let dir = scratch();
@@ -339,7 +357,7 @@ fn a_legacy_archive_can_be_re_encoded() {
         .expect("re-encode a header-less archive");
     let decoded = super::archive::decode(&encoded).expect("decode the re-encoded archive");
     assert!(decoded.header.is_none());
-    assert!(decoded.episodes.is_empty());
+    assert_eq!(decoded.episodes.len(), 0);
 }
 
 #[test]

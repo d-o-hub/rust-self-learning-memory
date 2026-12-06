@@ -16,7 +16,9 @@ use do_memory_core::{
 use uuid::Uuid;
 
 /// Upper bound on pages, so a misbehaving backend cannot loop forever.
-const MAX_PAGES: usize = 100_000;
+///
+/// Lowered under `cfg(test)` so the guard itself is reachable in a test.
+const MAX_PAGES: usize = if cfg!(test) { 8 } else { 100_000 };
 
 /// The backend a backup reads from: the durable slot, which is also the only
 /// slot in a redb-only deployment.

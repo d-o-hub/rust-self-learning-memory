@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `do-memory-cli backup` is one archive contract again (#1322, #1323). Export
+  pages through the authoritative store with keyset pagination instead of a
+  single 365-day/1 000-row window, so older records and stores past one page are
+  included; learned patterns are exported with their evidence IDs; `json`,
+  `jsonl` and gzip are the only offered encodings and each one restores.
+  `list`, `verify` and `restore` resolve the documented directory + ID form and
+  compare it with the archive envelope, `verify` fails with a nonzero exit for a
+  malformed archive, a mismatched ID or an unrelated file, and `restore`
+  validates before the first write and exits nonzero when a record fails to
+  store. Legacy `{"episodes": […]}` files stay readable and are reported as
+  having no envelope.
+
 - Turso-only CLI builds (`--no-default-features --features turso`) keep the
   initialized Turso handle attached when no redb cache feature is compiled, so
   episodes written with `--storage-mode local` survive across processes instead of

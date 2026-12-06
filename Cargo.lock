@@ -1790,6 +1790,7 @@ dependencies = [
  "do-memory-storage-redb",
  "do-memory-storage-turso",
  "do-memory-test-utils",
+ "flate2",
  "indicatif",
  "insta",
  "predicates",

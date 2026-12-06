@@ -294,7 +294,7 @@ pub async fn verify_backup(
                             "{} holds backup {} (requested {backup_id})",
                             archive_path.display(),
                             header.backup_id
-                        ))
+                        ));
                     }
                     None => warnings.push(format!(
                         "{} has no envelope, so its identity and counts cannot be verified",

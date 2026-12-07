@@ -834,9 +834,9 @@ dependencies = [
 
 [[package]]
 name = "chaotic_semantic_memory"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5db2b4831d3b4c727f924371e12f8037a3d197314dc0320fef43ed6289cf33a"
+checksum = "8b84e952be3b7214564a58673a99fdb32f515129a099cabbf451389b9b9e7ef9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -865,7 +865,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1324,25 +1323,23 @@ dependencies = [
 
 [[package]]
 name = "csm-chaos"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c85ca00e8d6272232b6668fbeb1b1d60ba4664fa2b40c9b762a4d9b7de69ce6"
+checksum = "9048679f2afaddc47dfae39a1180ac686255ac9cee8c7d717b15c8773274b1df"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "csm-core-lib"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4858fc2aad1d7b77762c7c86dab11da17f5de99ee6353580d58503592fd7b28"
+checksum = "b270c1ccdbe1c2e76a18064fe3e8789beefc5e01768b934abed3608ec370109b"
 dependencies = [
  "base64 0.22.1",
- "bincode",
  "getrandom 0.4.2",
  "js-sys",
  "rand 0.10.4",
- "rand_chacha 0.10.0",
  "rayon",
  "serde",
  "serde_json",
@@ -1352,9 +1349,9 @@ dependencies = [
 
 [[package]]
 name = "csm-embedding"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2986e8ccfa3353f12eea31a5c678b66390f201d54851488203360861a564eb77"
+checksum = "59d37e3b1873a0bd7286b821d5d7654ad41a4ef5da726d1ad6ce2b598eb428ef"
 dependencies = [
  "async-trait",
  "csm-core-lib",
@@ -1368,9 +1365,9 @@ dependencies = [
 
 [[package]]
 name = "csm-memory"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d0b1d14dcf7131ae94a9aaa62d31d7a1745c565c382b8fe32544faf7bf15875"
+checksum = "3566837df4039c953650140a26d1995dc0760804a9d1938e90b751a4b1478b2c"
 dependencies = [
  "bincode",
  "csm-core-lib",
@@ -1379,15 +1376,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "csm-persistence"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ea4401919409e6554e5cb6ae3e50e943b8ebe1b796d41716456b2f686b180ed"
+checksum = "ac7e6174690603bba7fea04a9db17b72e9002791b66a46476b2cd7b46deedef1"
 dependencies = [
  "async-trait",
  "csm-core-lib",
@@ -1404,26 +1400,24 @@ dependencies = [
 
 [[package]]
 name = "csm-retrieval"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98f8c2cfb84ffa48195b3bac3890e33330c765c57648deb77698ab39dbc9bdf"
+checksum = "f8d2d31550a71a69227352a4a37aa0cbf1a26cbde304501806e8339bf346e3a0"
 dependencies = [
- "async-trait",
  "chrono",
  "csm-core-lib",
  "csm-memory",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "csm-traits"
-version = "0.3.9"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "483847a3957aab0884ac60185c0457ef15c8b5c9d9ab9057262db8bbc10ba105"
+checksum = "ad93a8e16172e87461956235ebf6a01d93c574641532efa6129036249428c333"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6347,7 +6341,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",

@@ -10,9 +10,9 @@ use crate::output::Output;
 pub enum StorageCommands {
     /// Show storage statistics
     Stats,
-    /// Synchronize storage backends
+    /// Synchronize storage backends (Turso durable -> redb cache)
     Sync {
-        /// Force full synchronization
+        /// Re-read every episode instead of resuming from the sync watermark
         #[arg(long)]
         force: bool,
 
@@ -210,50 +210,6 @@ pub struct ConnectionInfo {
     pub pool_size: MetricValue<usize>,
     pub queue_depth: MetricValue<usize>,
     pub last_activity: MetricValue<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SyncResult {
-    pub episodes_synced: usize,
-    pub patterns_synced: usize,
-    pub heuristics_synced: usize,
-    pub conflicts_resolved: usize,
-    pub errors: usize,
-    pub duration_ms: u64,
-    pub force: bool,
-}
-
-impl Output for SyncResult {
-    fn write_human<W: std::io::Write>(&self, mut writer: W) -> anyhow::Result<()> {
-        use colored::*;
-
-        writeln!(writer, "{}", "Storage Synchronization Complete".bold())?;
-        writeln!(writer, "{}", "─".repeat(40))?;
-
-        writeln!(
-            writer,
-            "Mode: {}",
-            if self.force {
-                "Full Sync".green()
-            } else {
-                "Incremental".blue()
-            }
-        )?;
-        writeln!(writer, "Episodes synced: {}", self.episodes_synced)?;
-        writeln!(writer, "Patterns synced: {}", self.patterns_synced)?;
-        writeln!(writer, "Heuristics synced: {}", self.heuristics_synced)?;
-        writeln!(writer, "Conflicts resolved: {}", self.conflicts_resolved)?;
-
-        if self.errors > 0 {
-            writeln!(writer, "Errors: {}", self.errors.to_string().red())?;
-        }
-
-        if self.duration_ms > 0 {
-            writeln!(writer, "Duration: {}ms", self.duration_ms)?;
-        }
-
-        Ok(())
-    }
 }
 
 #[derive(Debug, Serialize)]

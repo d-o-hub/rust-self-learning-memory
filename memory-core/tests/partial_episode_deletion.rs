@@ -26,9 +26,9 @@ struct ScriptedBackend {
     episodes: Mutex<HashMap<Uuid, Episode>>,
     delete_calls: AtomicUsize,
     /// Upcoming `delete_episode` calls that return an error before writing.
-    fail_deletes: AtomicUsize,
+    fail_deletes: Mutex<usize>,
     /// Upcoming `get_episode` calls that return an error.
-    fail_gets: AtomicUsize,
+    fail_gets: Mutex<usize>,
 }
 
 impl ScriptedBackend {
@@ -36,8 +36,8 @@ impl ScriptedBackend {
         Self {
             episodes: Mutex::new(HashMap::new()),
             delete_calls: AtomicUsize::new(0),
-            fail_deletes: AtomicUsize::new(0),
-            fail_gets: AtomicUsize::new(0),
+            fail_deletes: Mutex::new(0),
+            fail_gets: Mutex::new(0),
         }
     }
 
@@ -48,12 +48,12 @@ impl ScriptedBackend {
             .insert(episode.episode_id, episode);
     }
 
-    fn fail_next_delete(&self) {
-        self.fail_deletes.fetch_add(1, Ordering::SeqCst);
+    async fn fail_next_delete(&self) {
+        *self.fail_deletes.lock().await += 1;
     }
 
-    fn fail_next_get(&self) {
-        self.fail_gets.fetch_add(1, Ordering::SeqCst);
+    async fn fail_next_get(&self) {
+        *self.fail_gets.lock().await += 1;
     }
 
     fn delete_calls(&self) -> usize {
@@ -62,6 +62,17 @@ impl ScriptedBackend {
 
     async fn holds(&self, id: Uuid) -> bool {
         self.episodes.lock().await.contains_key(&id)
+    }
+}
+
+/// Consume one scripted failure, if any is left.
+async fn consume_failure(slot: &Mutex<usize>) -> bool {
+    let mut remaining = slot.lock().await;
+    if *remaining == 0 {
+        false
+    } else {
+        *remaining -= 1;
+        true
     }
 }
 
@@ -78,11 +89,7 @@ impl StorageBackend for ScriptedBackend {
     }
 
     async fn get_episode(&self, id: Uuid) -> Result<Option<Episode>> {
-        if self
-            .fail_gets
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        if consume_failure(&self.fail_gets).await {
             return Err(Error::Storage("scripted read failure".to_string()));
         }
         Ok(self.episodes.lock().await.get(&id).cloned())
@@ -90,11 +97,7 @@ impl StorageBackend for ScriptedBackend {
 
     async fn delete_episode(&self, id: Uuid) -> Result<()> {
         self.delete_calls.fetch_add(1, Ordering::SeqCst);
-        if self
-            .fail_deletes
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        if consume_failure(&self.fail_deletes).await {
             return Err(Error::Storage("scripted delete failure".to_string()));
         }
         self.episodes.lock().await.remove(&id);
@@ -178,24 +181,20 @@ fn memory_over(durable: &Arc<ScriptedBackend>, cache: &Arc<ScriptedBackend>) -> 
     SelfLearningMemory::with_storage(MemoryConfig::default(), durable.clone(), cache.clone())
 }
 
-fn single_failed_role(error: &Error) -> String {
+/// Roles named by an `Error::PartialDeletion`, with each backend's message checked.
+fn failed_roles(error: &Error) -> Vec<String> {
     match error {
-        Error::PartialDeletion { failures, .. } => {
-            assert_eq!(failures.len(), 1, "expected exactly one failed tier");
-            assert!(!failures.is_empty());
-            failures
-                .iter()
-                .next()
-                .map(|(role, message)| {
-                    assert!(
-                        message.contains("scripted delete failure"),
-                        "backend error must be preserved, got {message}"
-                    );
-                    role.to_string()
-                })
-                .expect("one failure")
-        }
-        other => panic!("expected a partial deletion, got {other}"),
+        Error::PartialDeletion { failures, .. } => failures
+            .iter()
+            .map(|(role, message)| {
+                assert!(
+                    message.contains("scripted delete failure"),
+                    "backend error must be preserved, got {message}"
+                );
+                role.to_string()
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -211,12 +210,12 @@ async fn partial_cache_delete_is_reported_and_retryable() {
     let memory = memory_over(&durable, &cache);
     assert!(memory.get_episode(id).await.is_ok());
 
-    cache.fail_next_delete();
+    cache.fail_next_delete().await;
     let error = memory
         .delete_episode(id)
         .await
         .expect_err("a cache-only failure must not report success");
-    assert_eq!(single_failed_role(&error), "cache");
+    assert_eq!(failed_roles(&error), vec!["cache"]);
     assert!(cache.holds(id).await, "the failing tier still holds it");
 
     // The retry finishes the job on both tiers.
@@ -247,12 +246,12 @@ async fn partial_durable_delete_is_reported_and_retryable() {
     let memory = memory_over(&durable, &cache);
     assert!(memory.get_episode(id).await.is_ok());
 
-    durable.fail_next_delete();
+    durable.fail_next_delete().await;
     let error = memory
         .delete_episode(id)
         .await
         .expect_err("a durable-only failure must not report success");
-    assert_eq!(single_failed_role(&error), "durable");
+    assert_eq!(failed_roles(&error), vec!["durable"]);
 
     memory
         .delete_episode(id)
@@ -286,12 +285,12 @@ async fn aliased_single_backend_is_deleted_once() {
         .query_episodes_since(Utc::now() - Duration::days(7), Some(10))
         .await;
     let id = seeded.expect("seed visible")[0].episode_id;
-    redb.fail_next_delete();
+    redb.fail_next_delete().await;
     let error = memory
         .delete_episode(id)
         .await
         .expect_err("failure must surface");
-    assert_eq!(single_failed_role(&error), "storage");
+    assert_eq!(failed_roles(&error), vec!["storage"]);
 }
 
 #[tokio::test]
@@ -316,8 +315,8 @@ async fn probe_failure_is_a_backend_error_not_not_found() {
     let cache = Arc::new(ScriptedBackend::new());
     let memory = memory_over(&durable, &cache);
 
-    durable.fail_next_get();
-    cache.fail_next_get();
+    durable.fail_next_get().await;
+    cache.fail_next_get().await;
     let error = memory
         .delete_episode(Uuid::new_v4())
         .await
@@ -348,13 +347,13 @@ async fn retention_reports_partial_deletion_and_does_not_count_it() {
         ..EpisodeRetentionPolicy::default()
     };
 
-    cache.fail_next_delete();
+    cache.fail_next_delete().await;
     let result = memory
         .cleanup_episodes(&policy)
         .await
         .expect("cleanup reports per-episode errors instead of failing");
     assert_eq!(result.deleted, 0, "an incomplete delete is not a delete");
-    assert!(result.deleted_ids.is_empty());
+    assert_eq!(result.deleted_ids.len(), 0);
     assert!(
         result
             .errors

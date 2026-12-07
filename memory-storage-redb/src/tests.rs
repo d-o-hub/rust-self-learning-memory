@@ -566,3 +566,64 @@ pub async fn test_get_weighted_neighbors_parity() {
     assert_eq!(ep2_neighbor.1, 0.6);
     assert_eq!(pt1_neighbor.1, 0.3);
 }
+
+/// Issue #1336: rows written before the feedback ordering `revision` existed
+/// (the pre-change five-field postcard shape) must stay readable through every
+/// feedback read path, decoded as revision `0`.
+#[tokio::test]
+async fn legacy_feedback_rows_without_revision_stay_readable() {
+    // Arrange: write a pre-change postcard row straight into the table.
+    use do_memory_core::TaskOutcome;
+    use do_memory_core::memory::attribution::{
+        LegacyRecommendationFeedback, RecommendationFeedback,
+    };
+
+    let storage = create_test_storage().await.unwrap();
+    let session_id = Uuid::new_v4();
+    let legacy = LegacyRecommendationFeedback {
+        session_id,
+        applied_pattern_ids: vec!["pattern-a".to_string()],
+        consulted_episode_ids: vec![],
+        outcome: TaskOutcome::Success {
+            verdict: "legacy".to_string(),
+            artifacts: vec![],
+        },
+        agent_rating: Some(0.5),
+    };
+    let bytes = postcard::to_allocvec(&legacy).unwrap();
+    let key = session_id.to_string();
+    let db = Arc::clone(&storage.db);
+    tokio::task::spawn_blocking(move || {
+        let write_txn = db.begin_write().unwrap();
+        {
+            let mut table = write_txn.open_table(RECOMMENDATION_FEEDBACK_TABLE).unwrap();
+            table.insert(key.as_str(), bytes.as_slice()).unwrap();
+        }
+        write_txn.commit().unwrap();
+    })
+    .await
+    .unwrap();
+
+    // Act
+    let fetched = storage
+        .get_recommendation_feedback(session_id)
+        .await
+        .unwrap();
+    let listed = storage.list_recommendation_feedback().await.unwrap();
+    let stats = storage.get_recommendation_stats().await.unwrap();
+
+    // Assert: every read path decoded the legacy shape as revision 0.
+    let fetched = fetched.expect("the legacy row must be readable by session");
+    assert_eq!(
+        fetched.revision,
+        RecommendationFeedback::UNORDERED_REVISION,
+        "a legacy row carries no ordering metadata"
+    );
+    assert_eq!(fetched.session_id, session_id);
+    assert_eq!(listed.len(), 1, "the legacy row must appear in the history");
+    assert_eq!(
+        listed[0].revision,
+        RecommendationFeedback::UNORDERED_REVISION
+    );
+    assert_eq!(stats.total_feedback, 1, "statistics must count the row");
+}

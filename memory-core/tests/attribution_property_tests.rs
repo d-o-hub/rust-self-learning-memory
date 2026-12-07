@@ -59,9 +59,11 @@ proptest! {
         applied_patterns in prop::collection::vec(".*", 0..10),
         consulted_episodes in prop::collection::vec(uuid_strategy(), 0..10),
         outcome in task_outcome_strategy(),
-        rating in prop::option::of(0.0f32..1.0f32)
+        rating in prop::option::of(0.0f32..1.0f32),
+        revision in 0u64..1_000_000u64
     ) {
         let feedback = RecommendationFeedback {
+            revision,
             session_id,
             applied_pattern_ids: applied_patterns,
             consulted_episode_ids: consulted_episodes,

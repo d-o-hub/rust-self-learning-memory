@@ -243,6 +243,7 @@ async fn record_feedback(
 
     // Create feedback
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id: session_uuid,
         applied_pattern_ids: applied_patterns.clone(),
         consulted_episode_ids: consulted_uuids,

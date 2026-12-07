@@ -4,10 +4,10 @@
 //! pattern recommendations. The weight is a deterministic reduction of the
 //! in-process tracker plus capability-gated durable history — the Wilson
 //! lower-bound success rate — so the index is idempotent (rebuildable),
-//! replacement-safe (the tracker, merged last, is authoritative for
-//! latest-feedback-per-session), and rollback-safe (drop-and-rebuild, no
-//! destructive journal). After a cold restart the index is a pure function of
-//! durable history.
+//! replacement-safe (one accepted contribution per session, chosen by the shared
+//! [`revision`](self::revision) rule rather than by merge order), and
+//! rollback-safe (drop-and-rebuild, no destructive journal). After a cold
+//! restart the index is a pure function of durable history.
 //!
 //! [`RankingIndex::from_history`] is the canonical rebuild; a single accepted
 //! replacement is applied in place by [`RankingIndex::apply_feedback`], which
@@ -141,9 +141,12 @@ pub struct RankingIndex {
 impl RankingIndex {
     /// Deterministic pure function of history.
     ///
-    /// Feedback is reduced to the LATEST per session (map overwrite), so
-    /// replacement feedback is naturally honored: storage upserts feedback by
-    /// `session_id`, and this last-wins reduction mirrors it.
+    /// Feedback is reduced to the LATEST per session, where "latest" is the
+    /// shared replacement rule of the attribution module: the higher
+    /// [`RecommendationFeedback::revision`] wins, and an equal revision is the
+    /// same accepted contribution (the first record seen is kept). Duplicates
+    /// therefore never stack, whatever order the caller supplies — one
+    /// contribution per session.
     ///
     /// This is the canonical cold-start/rebuild path; [`Self::apply_feedback`]
     /// is its incremental counterpart for a single accepted replacement.
@@ -156,7 +159,12 @@ impl RankingIndex {
 
         let mut fb_by_session: HashMap<Uuid, &RecommendationFeedback> = HashMap::new();
         for f in feedback {
-            fb_by_session.insert(f.session_id, f);
+            match fb_by_session.get(&f.session_id) {
+                Some(current) if !f.supersedes(current) => {}
+                _ => {
+                    fb_by_session.insert(f.session_id, f);
+                }
+            }
         }
 
         let mut index = Self::default();

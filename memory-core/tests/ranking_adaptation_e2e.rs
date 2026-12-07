@@ -75,6 +75,7 @@ fn feedback_for(
     outcome: TaskOutcome,
 ) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec![pattern.id().to_string()],
         consulted_episode_ids: vec![],

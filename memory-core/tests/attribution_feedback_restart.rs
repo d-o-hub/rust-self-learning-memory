@@ -192,6 +192,7 @@ fn test_session(episode_id: Uuid) -> RecommendationSession {
 
 fn test_feedback(session_id: Uuid, applied: Vec<&str>) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: applied.into_iter().map(String::from).collect(),
         consulted_episode_ids: vec![],

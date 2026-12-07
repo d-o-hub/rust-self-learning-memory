@@ -90,9 +90,21 @@ impl RecommendationTracker {
     /// deliberately: stored feedback already passed them when it was first accepted,
     /// and the session it references may not be in this process's session map.
     /// Use [`record_feedback`](Self::record_feedback) for caller-submitted feedback.
+    ///
+    /// Hydration never downgrades: the tracker holds the process's latest
+    /// accepted write, and it outranks storage in the shared replacement rule
+    /// (issue #1336), so a record with an equal or older
+    /// [`revision`](RecommendationFeedback::revision) is ignored. Without this, a
+    /// second hydration path could swap the accepted contribution for a stale
+    /// one.
     #[instrument(skip(self, feedback), fields(session_id = %feedback.session_id))]
     pub(crate) async fn hydrate_feedback(&self, feedback: RecommendationFeedback) {
         let mut feedback_map = self.feedback.write().await;
+        if let Some(current) = feedback_map.get(&feedback.session_id) {
+            if current.revision >= feedback.revision {
+                return;
+            }
+        }
         feedback_map.insert(feedback.session_id, feedback);
     }
 }

@@ -19,6 +19,7 @@ fn session(ids: &[&str]) -> RecommendationSession {
 
 fn feedback(session_id: Uuid, applied: &[&str], outcome: TaskOutcome) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: applied.iter().map(|s| (*s).to_string()).collect(),
         consulted_episode_ids: vec![],
@@ -116,7 +117,7 @@ fn failure_feedback_does_not_increment_succeeded() {
 }
 
 #[test]
-fn two_feedbacks_for_one_session_last_wins() {
+fn two_feedbacks_for_one_session_higher_revision_wins() {
     let s = session(&["p1"]);
     let first = feedback(
         s.session_id,
@@ -126,14 +127,19 @@ fn two_feedbacks_for_one_session_last_wins() {
             artifacts: vec![],
         },
     );
-    let second = feedback(
-        s.session_id,
-        &["p1"],
-        TaskOutcome::Failure {
-            reason: "regressed".to_string(),
-            error_details: None,
-        },
-    );
+    // Issue #1336: a replacement must carry a newer revision to win; the
+    // revision — not the position in the slice — is the ordering.
+    let second = RecommendationFeedback {
+        revision: 1,
+        ..feedback(
+            s.session_id,
+            &["p1"],
+            TaskOutcome::Failure {
+                reason: "regressed".to_string(),
+                error_details: None,
+            },
+        )
+    };
     let idx = RankingIndex::from_history(std::slice::from_ref(&s), &[first, second]);
     let p1 = idx.inner.get("p1").copied().unwrap();
     assert_eq!(
@@ -243,6 +249,7 @@ fn fixed_session(id: u128, recommended: &[&str]) -> RecommendationSession {
 
 fn fixed_feedback(session_index: u128, applied: &[&str], positive: bool) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id: Uuid::from_u128(session_index),
         applied_pattern_ids: applied.iter().map(|s| (*s).to_string()).collect(),
         consulted_episode_ids: vec![],
@@ -433,4 +440,78 @@ fn revision_advances_on_mutation_and_survives_rebuild() {
         index.is_empty(),
         "replace_with installs the rebuilt snapshot"
     );
+}
+
+/// Issue #1336: duplicate records for one session must reduce to the highest
+/// revision, whatever order the caller supplies, and must be counted once.
+#[test]
+fn rebuild_keeps_the_highest_revision_per_session() {
+    // Arrange: a stale row and its replacement for the same session.
+    let session = session(&["p-a", "p-b"]);
+    let stale = feedback(
+        session.session_id,
+        &["p-a"],
+        TaskOutcome::Success {
+            verdict: "stale".to_string(),
+            artifacts: vec![],
+        },
+    );
+    let replacement = RecommendationFeedback {
+        revision: 2,
+        ..feedback(
+            session.session_id,
+            &["p-b"],
+            TaskOutcome::Success {
+                verdict: "fresh".to_string(),
+                artifacts: vec![],
+            },
+        )
+    };
+
+    // Act: both orders must agree.
+    let stale_first = RankingIndex::from_history(
+        std::slice::from_ref(&session),
+        &[stale.clone(), replacement.clone()],
+    );
+    let fresh_first = RankingIndex::from_history(
+        std::slice::from_ref(&session),
+        &[replacement.clone(), stale.clone()],
+    );
+
+    // Assert: one contribution, for the replacement's pattern only.
+    assert_eq!(fresh_first.boost("p-a"), stale_first.boost("p-a"));
+    assert_eq!(
+        stale_first.boost("p-a"),
+        0.0,
+        "the stale row must lose to the higher revision"
+    );
+    assert!(
+        stale_first.boost("p-b") > 0.0,
+        "the replacement must be credited"
+    );
+    assert_eq!(
+        stale_first.contributions.len(),
+        1,
+        "one contribution per session"
+    );
+}
+
+/// A legacy row (no ordering metadata) still contributes, and a single session
+/// never stacks its own duplicates.
+#[test]
+fn duplicate_legacy_rows_for_one_session_count_once() {
+    // Arrange: the same legacy record twice (e.g. read from both stores).
+    let session = fixed_session(0, &["p"]);
+    let legacy = fixed_feedback(0, &["p"], true);
+
+    // Act: the same row twice, as reading both stores would produce.
+    let index = RankingIndex::from_history(
+        std::slice::from_ref(&session),
+        &[legacy.clone(), legacy.clone()],
+    );
+
+    // Assert: the counters match a single record, not a double application.
+    let single = RankingIndex::from_history(std::slice::from_ref(&session), &[legacy]);
+    assert_eq!(index.boost("p"), single.boost("p"));
+    assert_eq!(index.contributions.len(), 1);
 }

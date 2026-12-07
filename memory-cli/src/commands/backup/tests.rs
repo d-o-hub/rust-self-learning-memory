@@ -18,6 +18,28 @@ fn memory() -> SelfLearningMemory {
     })
 }
 
+/// A memory with a real backend: an export reads the store, so a create test
+/// without one has nothing to export and would only exercise the error.
+async fn attached() -> SelfLearningMemory {
+    use std::sync::Arc;
+
+    let storage = Arc::new(
+        do_memory_storage_redb::RedbStorage::new(&scratch().join("memory.redb"))
+            .await
+            .expect("redb storage"),
+    );
+    let backend = storage as Arc<dyn StorageBackend>;
+    SelfLearningMemory::with_storage(
+        MemoryConfig {
+            quality_threshold: 0.0,
+            batch_config: None,
+            ..MemoryConfig::default()
+        },
+        Arc::clone(&backend),
+        Arc::clone(&backend),
+    )
+}
+
 /// A private scratch directory inside the build tree.
 ///
 /// `memory-cli` has no `tempfile` dev-dependency, and the process-wide temp
@@ -35,7 +57,7 @@ fn scratch() -> PathBuf {
 
 #[tokio::test]
 async fn a_preview_writes_no_archive_and_creates_no_parent_directory() {
-    let memory = memory();
+    let memory = attached().await;
     let dir = scratch();
     let path = dir.join("nested/backup.json");
 

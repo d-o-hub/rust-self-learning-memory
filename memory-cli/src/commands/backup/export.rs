@@ -1,0 +1,152 @@
+//! Reading the authoritative store into an archive and writing it back.
+//!
+//! Export pages through the authoritative backend with keyset pagination, so a
+//! store larger than one query window, or older than a year, is exported
+//! completely. A backend that cannot page is only accepted when its single
+//! window returned everything the store holds; otherwise the export fails
+//! rather than publish a truncated archive.
+
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use chrono::{DateTime, Utc};
+use do_memory_core::{
+    Episode, Error, MAX_QUERY_LIMIT, Pattern, SelfLearningMemory, StorageBackend,
+};
+use uuid::Uuid;
+
+/// Upper bound on pages, so a misbehaving backend cannot loop forever.
+///
+/// Lowered under `cfg(test)` so the guard itself is reachable in a test.
+const MAX_PAGES: usize = if cfg!(test) { 8 } else { 100_000 };
+
+/// The backend a backup reads from: the durable slot, which is also the only
+/// slot in a redb-only deployment.
+#[must_use]
+pub fn authoritative(memory: &SelfLearningMemory) -> Option<Arc<dyn StorageBackend>> {
+    memory
+        .turso_storage()
+        .or_else(|| memory.cache_storage())
+        .cloned()
+}
+
+/// Every episode stored in `backend`, oldest first.
+pub async fn episodes(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<Episode>> {
+    let since = DateTime::<Utc>::from_timestamp(0, 0).context("epoch is a valid timestamp")?;
+    let mut collected: Vec<Episode> = Vec::new();
+    let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
+
+    for _ in 0..MAX_PAGES {
+        match backend
+            .query_episodes_modified_since_paged(since, cursor, Some(MAX_QUERY_LIMIT))
+            .await
+        {
+            Ok(page) => {
+                if page.is_empty() {
+                    return Ok(collected);
+                }
+                let next_cursor = page
+                    .last()
+                    .map(|(episode, modified_at)| (*modified_at, episode.episode_id));
+                collected.extend(page.into_iter().map(|(episode, _)| episode));
+                if next_cursor == cursor {
+                    bail!("backend returned the same page twice; refusing a partial export");
+                }
+                cursor = next_cursor;
+            }
+            Err(Error::CapabilityUnavailable { .. }) => {
+                // Legacy window: only trustworthy when it did not hit the cap.
+                let window = backend
+                    .query_episodes_since(since, Some(MAX_QUERY_LIMIT))
+                    .await
+                    .context("query episodes")?;
+                if window.len() >= MAX_QUERY_LIMIT {
+                    bail!(
+                        "backend cannot page and its query window is full ({MAX_QUERY_LIMIT}); \
+                         a complete archive cannot be written from it"
+                    );
+                }
+                return Ok(window);
+            }
+            Err(error) => return Err(error).context("query episodes"),
+        }
+    }
+
+    bail!("backend kept paging past {MAX_PAGES} pages; refusing a partial export")
+}
+
+/// Every pattern stored in `backend`.
+pub async fn patterns(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<Pattern>> {
+    backend.get_all_patterns().await.context("query patterns")
+}
+
+/// What a restore attempted and what failed.
+pub struct ImportOutcome {
+    pub episodes_stored: usize,
+    pub patterns_stored: usize,
+    pub errors: Vec<String>,
+}
+
+/// Write episodes and then patterns into every attached backend.
+///
+/// Episodes go first: a pattern's `evidence` names episodes, so importing the
+/// pattern after its episodes keeps the link resolvable.
+pub async fn import(
+    memory: &SelfLearningMemory,
+    episodes: &[Episode],
+    patterns: &[Pattern],
+    dry_run: bool,
+) -> ImportOutcome {
+    let mut outcome = ImportOutcome {
+        episodes_stored: 0,
+        patterns_stored: 0,
+        errors: Vec::new(),
+    };
+    if dry_run {
+        return outcome;
+    }
+
+    let backends: Vec<(&str, Arc<dyn StorageBackend>)> = [
+        ("Turso", memory.turso_storage()),
+        ("cache", memory.cache_storage()),
+    ]
+    .into_iter()
+    .filter_map(|(name, backend)| backend.cloned().map(|backend| (name, backend)))
+    .collect();
+
+    for episode in episodes {
+        let mut stored = false;
+        for (name, backend) in &backends {
+            if let Err(error) = backend.store_episode(episode).await {
+                outcome.errors.push(format!(
+                    "failed to restore episode {} to {name}: {error}",
+                    episode.episode_id
+                ));
+            } else {
+                stored = true;
+            }
+        }
+        if stored {
+            outcome.episodes_stored += 1;
+        }
+    }
+
+    for pattern in patterns {
+        let mut stored = false;
+        for (name, backend) in &backends {
+            if let Err(error) = backend.store_pattern(pattern).await {
+                outcome.errors.push(format!(
+                    "failed to restore pattern {} to {name}: {error}",
+                    pattern.id()
+                ));
+            } else {
+                stored = true;
+            }
+        }
+        if stored {
+            outcome.patterns_stored += 1;
+        }
+    }
+
+    outcome
+}

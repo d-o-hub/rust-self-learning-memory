@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Episode deletion is all-or-nothing across storage tiers again (#1328).
+  `delete_episode` now deletes once per distinct backend (an aliased redb-only
+  configuration no longer reports one transient failure twice), returns a backend
+  read error instead of `NotFound` when the pre-delete probe fails, and returns
+  `Error::PartialDeletion` naming every backend that still holds the episode.
+  In-memory state is dropped only after every backend agrees, so a warm read can
+  no longer resurrect a record that one tier failed to delete; retention reports
+  the incomplete outcome in `errors` instead of counting a completed delete, and
+  replaying the delete finishes the remaining tiers.
+
 - `do-memory-cli backup` is one archive contract again (#1322, #1323). Export
   pages through the authoritative store with keyset pagination instead of a
   single 365-day/1 000-row window, so older records and stores past one page are

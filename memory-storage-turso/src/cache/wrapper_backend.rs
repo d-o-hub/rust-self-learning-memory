@@ -8,8 +8,8 @@ use do_memory_core::memory::attribution::{
     RecommendationFeedback, RecommendationSession, RecommendationStats,
 };
 use do_memory_core::{
-    Episode, Error, Heuristic, Pattern, Result, StorageBackend, SyncWatermarkBackend,
-    episode::PatternId,
+    Episode, Error, Heuristic, Pattern, Result, StorageBackend, SyncDestination,
+    SyncWatermarkBackend, episode::PatternId,
 };
 use uuid::Uuid;
 
@@ -288,16 +288,23 @@ impl SyncWatermarkBackend for CachedTursoStorage {
             .map_err(|e| Error::Storage(format!("Query error: {}", e)))
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
         self.storage
-            .load_sync_watermark()
+            .load_sync_watermark(destination)
             .await
             .map_err(|e| Error::Storage(format!("Watermark load error: {}", e)))
     }
 
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
         self.storage
-            .save_sync_watermark(watermark)
+            .save_sync_watermark(destination, watermark)
             .await
             .map_err(|e| Error::Storage(format!("Watermark save error: {}", e)))
     }

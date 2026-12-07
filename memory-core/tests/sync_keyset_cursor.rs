@@ -9,9 +9,10 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities, SyncWatermarkBackend};
-use do_memory_core::sync::StorageSynchronizer;
+use do_memory_core::sync::{StorageSynchronizer, SyncDestination};
 use do_memory_core::{Episode, Result, TaskContext, TaskType};
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -43,8 +44,8 @@ struct KeysetSource {
     scrambled: bool,
     /// The cursor each page query was called with, in call order.
     cursors: Mutex<Vec<Option<(DateTime<Utc>, Uuid)>>>,
-    /// Value written by the last `save_sync_watermark` call.
-    persisted: Mutex<Option<DateTime<Utc>>>,
+    /// Value written by the last `save_sync_watermark` call, per destination.
+    persisted: Mutex<HashMap<SyncDestination, DateTime<Utc>>>,
 }
 
 impl KeysetSource {
@@ -62,12 +63,17 @@ impl KeysetSource {
             items,
             scrambled,
             cursors: Mutex::new(Vec::new()),
-            persisted: Mutex::new(None),
+            persisted: Mutex::new(HashMap::new()),
         }
     }
 
+    /// Durable watermark of the pre-#1331 destination, which is the one the
+    /// keyset tests sync to.
     fn persisted_watermark(&self) -> Option<DateTime<Utc>> {
-        *self.persisted.lock()
+        self.persisted
+            .lock()
+            .get(&SyncDestination::legacy())
+            .copied()
     }
 
     /// Cursor seen by each page query of the current run.
@@ -111,12 +117,19 @@ impl SyncWatermarkBackend for KeysetSource {
         Ok(page)
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<DateTime<Utc>>> {
-        Ok(*self.persisted.lock())
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<DateTime<Utc>>> {
+        Ok(self.persisted.lock().get(destination).copied())
     }
 
-    async fn save_sync_watermark(&self, watermark: DateTime<Utc>) -> Result<()> {
-        *self.persisted.lock() = Some(watermark);
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) -> Result<()> {
+        self.persisted.lock().insert(destination.clone(), watermark);
         Ok(())
     }
 }

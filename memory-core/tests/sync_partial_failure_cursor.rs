@@ -10,7 +10,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities, SyncWatermarkBackend};
-use do_memory_core::sync::StorageSynchronizer;
+use do_memory_core::sync::{StorageSynchronizer, SyncDestination};
 use do_memory_core::{Episode, Result, TaskContext, TaskType};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -28,12 +28,14 @@ use uuid::Uuid;
 ///
 /// The production no-op defaults for `load_sync_watermark`/`save_sync_watermark`
 /// would make a persisted cursor indistinguishable from never writing one, so
-/// these overrides record the value in memory and the test reads it back.
+/// these overrides record one value per [`SyncDestination`] in memory and the
+/// test reads it back.
 struct DurableWatermarkSource {
     /// Scripted `(episode, modified_at)` rows, newest scan order applied per query.
     items: Vec<(Episode, DateTime<Utc>)>,
-    /// Value written by the last `save_sync_watermark` call (the durable cursor).
-    persisted: Mutex<Option<DateTime<Utc>>>,
+    /// Value written by the last `save_sync_watermark` call, per destination
+    /// (the durable cursor of issue #1331).
+    persisted: Mutex<HashMap<SyncDestination, DateTime<Utc>>>,
     /// Number of `save_sync_watermark` calls that reached the backend.
     saves: AtomicUsize,
 }
@@ -42,14 +44,18 @@ impl DurableWatermarkSource {
     fn new(items: Vec<(Episode, DateTime<Utc>)>) -> Self {
         Self {
             items,
-            persisted: Mutex::new(None),
+            persisted: Mutex::new(HashMap::new()),
             saves: AtomicUsize::new(0),
         }
     }
 
-    /// Read back the durable watermark exactly as a restarted process would.
+    /// Read back the durable watermark of the pre-#1331 destination exactly as
+    /// a restarted process would.
     fn persisted_watermark(&self) -> Option<DateTime<Utc>> {
-        *self.persisted.lock()
+        self.persisted
+            .lock()
+            .get(&SyncDestination::legacy())
+            .copied()
     }
 
     fn save_calls(&self) -> usize {
@@ -83,13 +89,20 @@ impl SyncWatermarkBackend for DurableWatermarkSource {
         Ok(page)
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<DateTime<Utc>>> {
-        Ok(*self.persisted.lock())
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<DateTime<Utc>>> {
+        Ok(self.persisted.lock().get(destination).copied())
     }
 
-    async fn save_sync_watermark(&self, watermark: DateTime<Utc>) -> Result<()> {
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) -> Result<()> {
         self.saves.fetch_add(1, Ordering::SeqCst);
-        *self.persisted.lock() = Some(watermark);
+        self.persisted.lock().insert(destination.clone(), watermark);
         Ok(())
     }
 }

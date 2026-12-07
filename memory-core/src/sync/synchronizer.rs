@@ -9,6 +9,7 @@ use tokio::time::timeout;
 use tracing::{debug, error, info};
 use uuid::Uuid;
 
+use super::checkpoint::{SyncDestination, SyncMode, select_start_watermark};
 use super::types::{SyncState, SyncStats};
 
 // ============================================================================
@@ -35,6 +36,11 @@ pub struct StorageSynchronizer<T, R> {
     page_size: usize,
     /// Maximum number of episodes written in a single batch call.
     batch_size: usize,
+    /// Destination cache whose checkpoint this synchronizer records.
+    ///
+    /// Progress is persisted per destination (issue #1331), so two caches fed
+    /// by the same source keep independent checkpoints.
+    destination: SyncDestination,
 }
 
 impl<T, R> StorageSynchronizer<T, R> {
@@ -46,6 +52,7 @@ impl<T, R> StorageSynchronizer<T, R> {
             sync_state: Arc::new(RwLock::new(SyncState::default())),
             page_size: MAX_QUERY_LIMIT,
             batch_size: super::types::SyncConfig::default().batch_size,
+            destination: SyncDestination::legacy(),
         }
     }
 
@@ -66,6 +73,21 @@ impl<T, R> StorageSynchronizer<T, R> {
     #[must_use]
     pub fn with_batch_size(mut self, batch_size: usize) -> Self {
         self.batch_size = batch_size.clamp(1, MAX_QUERY_LIMIT);
+        self
+    }
+
+    /// Record progress for a specific destination cache (issue #1331).
+    ///
+    /// Throwaway `StorageSynchronizer`s built for the same source must be told
+    /// which cache they write to, otherwise they share
+    /// [`SyncDestination::legacy`]'s checkpoint: a fresh cache would inherit the
+    /// other cache's timestamp and skip every older row.
+    ///
+    /// Use a stable id per cache (its file path, or a cache generation) and a
+    /// [`SyncMode::Rebuild`] run when replacing a damaged or expired cache.
+    #[must_use]
+    pub fn with_destination(mut self, destination: SyncDestination) -> Self {
+        self.destination = destination;
         self
     }
 
@@ -101,21 +123,42 @@ where
     T: crate::storage::StorageBackend + crate::storage::SyncWatermarkBackend + 'static,
     R: crate::storage::StorageBackend + 'static,
 {
-    /// Resolve the watermark to start from: in-memory state first, then the
-    /// durable watermark (survives restarts), else the caller's `since`.
-    async fn resolve_start_watermark(&self, since: DateTime<Utc>) -> Result<DateTime<Utc>> {
-        if let Some(watermark) = self.sync_state.read().await.modified_watermark {
-            return Ok(watermark);
+    /// Resolve the watermark this run starts from.
+    ///
+    /// An incremental run prefers this process's progress, then the durable
+    /// checkpoint of *this destination* (which survives restarts), then the
+    /// caller's `since`. A rebuild ignores both checkpoints so a replacement
+    /// cache starts from the requested baseline.
+    async fn resolve_start_watermark(
+        &self,
+        since: DateTime<Utc>,
+        mode: SyncMode,
+    ) -> Result<DateTime<Utc>> {
+        if mode.is_rebuild() {
+            // Persist the baseline before the first page: an interrupted rebuild
+            // must leave a checkpoint describing what was actually rescanned,
+            // never the stale one from the cache this one replaces.
+            self.persist_watermark(since).await?;
+            return Ok(since);
         }
 
-        match timeout(SYNC_ALL_TIMEOUT, self.turso.load_sync_watermark()).await {
-            Ok(Ok(Some(watermark))) => Ok(watermark),
-            Ok(Ok(None)) => Ok(since),
-            Ok(Err(e)) => Err(Error::Storage(format!("Error loading sync watermark: {e}"))),
-            Err(_) => Err(Error::Storage(format!(
-                "Timeout loading sync watermark after {SYNC_ALL_TIMEOUT:?}"
-            ))),
-        }
+        let in_memory = self.sync_state.read().await.modified_watermark;
+        let durable = match timeout(
+            SYNC_ALL_TIMEOUT,
+            self.turso.load_sync_watermark(&self.destination),
+        )
+        .await
+        {
+            Ok(Ok(watermark)) => watermark,
+            Ok(Err(e)) => return Err(Error::Storage(format!("Error loading sync watermark: {e}"))),
+            Err(_) => {
+                return Err(Error::Storage(format!(
+                    "Timeout loading sync watermark after {SYNC_ALL_TIMEOUT:?}"
+                )));
+            }
+        };
+
+        Ok(select_start_watermark(mode, in_memory, durable, since))
     }
 
     /// Fallback method to sync a chunk item by item when a batch operation fails.
@@ -158,7 +201,8 @@ where
     /// watermark. Persisting first means a storage failure leaves the prior
     /// watermark intact and the page is retried on the next run.
     async fn persist_watermark(&self, watermark: DateTime<Utc>) -> Result<()> {
-        match timeout(SYNC_ALL_TIMEOUT, self.turso.save_sync_watermark(watermark)).await {
+        let saved = self.turso.save_sync_watermark(&self.destination, watermark);
+        match timeout(SYNC_ALL_TIMEOUT, saved).await {
             Ok(Ok(())) => {
                 self.advance_watermark(watermark).await;
                 Ok(())
@@ -253,17 +297,51 @@ where
 
     /// Sync all episodes modified since the recorded watermark.
     ///
+    /// # Arguments
+    ///
+    /// * `since` - Initial watermark, used only when this destination has no
+    ///   checkpoint yet. Once a checkpoint exists, syncing resumes from it so
+    ///   no modification is skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if a page query fails or times out.
+    pub async fn sync_all_recent_episodes(&self, since: DateTime<Utc>) -> Result<SyncStats> {
+        self.sync_all_recent_episodes_with_mode(since, SyncMode::Incremental)
+            .await
+    }
+
+    /// Rebuild this destination's cache from the requested baseline.
+    ///
+    /// Equivalent to [`Self::sync_all_recent_episodes_with_mode`] with
+    /// [`SyncMode::Rebuild`]: the destination's checkpoints are ignored, so an
+    /// empty or damaged cache is refilled from `since` instead of inheriting
+    /// progress it never made. Shorthand for the operator-facing
+    /// "replacement cache" path.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if a page query fails or times out.
+    pub async fn rebuild_cache(&self, since: DateTime<Utc>) -> Result<SyncStats> {
+        self.sync_all_recent_episodes_with_mode(since, SyncMode::Rebuild)
+            .await
+    }
+
+    /// Sync all episodes modified since the mode's starting watermark.
+    ///
     /// Pages through the source with a bounded keyset scan ordered by
-    /// `(modified_at, episode_id)`. The watermark on [`SyncState`] advances
-    /// only after a whole page is written successfully: a query error returns
-    /// with the prior watermark intact, and a per-episode store error stops the
-    /// loop before the failed page so a later run retries it.
+    /// `(modified_at, episode_id)`. The checkpoint of this synchronizer's
+    /// [`SyncDestination`](crate::sync::SyncDestination) advances only after a
+    /// whole page is written successfully: a query error returns with the prior
+    /// checkpoint intact, and a per-episode store error stops the loop before
+    /// the failed page so a later run retries it.
     ///
     /// # Arguments
     ///
-    /// * `since` - Initial watermark, used only when no previous sync has been
-    ///   recorded. Once a watermark exists, syncing resumes from it so no
-    ///   modification is skipped.
+    /// * `since` - Baseline watermark, used when this destination has no
+    ///   checkpoint yet, and always for [`SyncMode::Rebuild`].
+    /// * `mode` - Whether to resume from the destination's checkpoints or to
+    ///   rescan from `since`.
     ///
     /// # Returns
     ///
@@ -272,18 +350,27 @@ where
     /// # Errors
     ///
     /// Returns error if a page query fails or times out.
-    pub async fn sync_all_recent_episodes(&self, since: DateTime<Utc>) -> Result<SyncStats> {
+    pub async fn sync_all_recent_episodes_with_mode(
+        &self,
+        since: DateTime<Utc>,
+        mode: SyncMode,
+    ) -> Result<SyncStats> {
         let correlation_id = Uuid::new_v4();
         let page_size = self.page_size;
         let batch_size = self.batch_size;
 
-        // Resume from the durable watermark when one exists; `since` is only
-        // the entry point for the very first incremental sync.
-        let mut watermark = self.resolve_start_watermark(since).await?;
+        // Resume from this destination's checkpoint when it has one; `since` is
+        // only the entry point for a bootstrap or an explicit rebuild.
+        let mut watermark = self.resolve_start_watermark(since, mode).await?;
         let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
         let mut stats = SyncStats::default();
 
-        info!(correlation_id = %correlation_id, "Syncing episodes modified since {}", watermark);
+        info!(
+            correlation_id = %correlation_id,
+            destination = %self.destination,
+            "Syncing episodes modified since {}",
+            watermark
+        );
 
         loop {
             let mut page = match timeout(
@@ -397,57 +484,5 @@ where
         );
 
         Ok(stats)
-    }
-
-    /// Start a periodic background sync task
-    ///
-    /// Spawns a background task that syncs recent episodes at the specified interval.
-    /// The task will continue running until the returned `JoinHandle` is dropped or aborted.
-    ///
-    /// # Arguments
-    ///
-    /// * `interval` - How often to run the sync
-    ///
-    /// # Returns
-    ///
-    /// `JoinHandle` that can be used to cancel the background task
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use std::time::Duration;
-    /// use std::sync::Arc;
-    ///
-    /// let sync = Arc::new(StorageSynchronizer::new(turso, redb));
-    /// let handle = sync.start_periodic_sync(Duration::from_secs(300));
-    ///
-    /// // Later, to stop the sync:
-    /// handle.abort();
-    /// ```
-    pub fn start_periodic_sync(self: Arc<Self>, interval: Duration) -> tokio::task::JoinHandle<()> {
-        info!("Starting periodic sync with interval {:?}", interval);
-
-        tokio::spawn(async move {
-            let mut interval_timer = tokio::time::interval(interval);
-            loop {
-                interval_timer.tick().await;
-
-                let since = Utc::now() - chrono::Duration::hours(1);
-                let correlation_id = Uuid::new_v4();
-
-                match self.sync_all_recent_episodes(since).await {
-                    Ok(stats) => {
-                        debug!(
-                            correlation_id = %correlation_id,
-                            "Periodic sync successful: {} episodes synced",
-                            stats.episodes_synced
-                        );
-                    }
-                    Err(e) => {
-                        error!(correlation_id = %correlation_id, "Periodic sync failed: {}", e);
-                    }
-                }
-            }
-        })
     }
 }

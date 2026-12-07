@@ -19,8 +19,10 @@ pub struct SyncState {
     /// watermark only advances after a whole page succeeds, so a failed page
     /// leaves it pointing at the last durable progress. It is mirrored durably
     /// through
-    /// [`SyncWatermarkBackend::save_sync_watermark`](crate::storage::SyncWatermarkBackend::save_sync_watermark)
-    /// so a restart resumes instead of re-basing the window.
+    /// [`SyncWatermarkBackend::save_sync_watermark`](crate::storage::SyncWatermarkBackend::save_sync_watermark),
+    /// keyed by the synchronizer's
+    /// [`SyncDestination`](crate::sync::SyncDestination), so a restart resumes
+    /// instead of re-basing the window and a different cache cannot inherit it.
     pub modified_watermark: Option<chrono::DateTime<chrono::Utc>>,
 }
 

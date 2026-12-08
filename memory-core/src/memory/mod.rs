@@ -55,6 +55,7 @@ mod completion_receipt;
 pub mod durable_write_queue;
 pub mod embedding_activation;
 mod episode;
+mod episode_deletion;
 mod eviction;
 pub mod filters;
 mod init;

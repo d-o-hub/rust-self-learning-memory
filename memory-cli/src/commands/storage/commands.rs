@@ -71,7 +71,7 @@ pub(super) async fn collect_storage_stats(
 /// * two slots that alias **one** backend handle are detected before any query,
 ///   and reported as a single-backend result that performs zero writes instead
 ///   of "syncing" two episodes into themselves;
-/// * episodes are paged in **modification order** (see [`super::sync`]), so an
+/// * episodes are paged in **modification order** (see `super::sync`), so an
 ///   edit to an old episode still arrives and a >`MAX_QUERY_LIMIT` change set —
 ///   including a timestamp tie at a page boundary — is not truncated;
 /// * `--force` is a complete scan (it can fill an empty cache with old

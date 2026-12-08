@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revision, so `repair_recommendation_feedback` repairs the store that missed the
   write without double-counting the session or reverting to the replaced value,
   and pre-change postcard rows still decode.
+
 - `do-memory-cli storage sync` reconciles real distinct backends and pages the
   whole modification stream again (#1330). An aliased redb-only configuration is
   detected before any query and reports `status: "single_backend"` with zero

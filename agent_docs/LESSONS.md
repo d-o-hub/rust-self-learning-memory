@@ -2359,3 +2359,97 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
 - References: `AGENTS.md` Core Invariants / Complete Coding Workflow,
   [`coding_workflow.md`](coding_workflow.md#0-prime),
   `.agents/skills/harness/SKILL.md`, `.agents/skills/git-worktree-manager/SKILL.md`.
+
+## LESSON-094: A squash-merged branch looks unmerged to `git` (2026-12-08)
+
+- Issue: while reclaiming disk from four merged branches, `git status`-style
+  checks reported every branch as unmerged. `git merge-base --is-ancestor HEAD
+  origin/main` returned false and `git log --oneline origin/main..HEAD` listed
+  4–7 commits for `fix/1328-partial-delete`, `fix/1330-distinct-backends-sync`
+  and `fix/1336-feedback-revision` — all three already merged as #1358, #1359
+  and #1360. A cleanup driven by that output would have concluded the work was
+  unlanded and either kept 131 GB of stale build output or, worse, "rescued"
+  commits that are already on `main` in squashed form.
+- Root cause: `merge-pr.sh` merges with `squash`, so the branch commit is not an
+  ancestor of the resulting merge commit. Ancestry and ahead-counts answer "do
+  these exact commits exist on main", which is the wrong question after a
+  squash; nothing in the tree recorded the right one.
+- Why it matters: the same wrong check appears in every worktree-cleanup recipe
+  (`git branch --merged`, `merge-base --is-ancestor`, `rev-list main..branch`).
+  It fails in the safe-looking direction (reports unmerged), so the cost is
+  silent disk growth — four worktrees reached 174 GB of `target/` and left the
+  volume at 96% — or duplicated work.
+- Detection: ask the tracker, not git: `gh pr view <branch> --json state` (or
+  the PR number named in the branch's own commit subject, `(#1358)`) reports
+  `MERGED`. `git branch --contains` cannot help either, for the same reason.
+- Fix: `git-worktree-manager` now decides removal from the PR state, and only
+  when the worktree is clean; `git worktree list` plus the worktree's branch is
+  an inventory, never a merge proof.
+- References: `.agents/skills/git-worktree-manager/SKILL.md`,
+  `agent_docs/disk_hygiene.md`, `scripts/merge-pr.sh` (method `squash`).
+
+## LESSON-095: SonarCloud duplication is cleared by deleting a copy, never by rewording it (2026-12-08)
+
+- Issue: three PRs in one session were blocked by "Duplication on New Code"
+  (limit 3%): 3.2% on #1358, 4.0% on #1360, 11.2% on #1361. Each time the
+  duplicated lines were test fixtures — a scripted `StorageBackend` whose trait
+  stubs and paged query had been copied between `tests/` files. The first
+  remedy tried was rewording the stub bodies (per-operation
+  `Error::capability_unavailable("store_pattern")` instead of one shared
+  `unimplemented!("…")`); the metric moved from 163 to 199 duplicated lines,
+  i.e. it got worse.
+- Root cause: SonarCloud's copy-paste detector compares *token* sequences after
+  normalisation, and string and numeric literals normalise to a single token. So
+  varying a message, a role name or an id inside a copied block changes nothing
+  — the two blocks are still identical to the detector. Only removing one copy
+  (a shared module) changes the metric, and a shorter block under the detector's
+  minimum simply stops being reported.
+- Why it matters: the gate is *new-code* duplication, so a copy is invisible
+  until the file it lands in is new; it then fails a required check that only
+  runs after a push, costing a full CI cycle each attempt. Two of the three
+  attempts in this session were rewording attempts that could not have worked.
+- Detection: `curl -s "https://sonarcloud.io/api/duplications/show?key=<project>:<file>&pullRequest=<n>"`
+  names the exact `from`/`size` blocks and their partner files, so the fix can
+  target the copy instead of guessing. The same check exists offline now:
+  sensor `test-fixture-duplication` reports cross-file duplicated blocks ≥30
+  normalised lines before the push — 30 because the block Sonar still flagged
+  after #1361's refactor measured 34 lines, so a 40-line window could not see
+  what the gate reported.
+- Fix: put the shared fixture in one module (`memory-core/tests/common/`) and
+  have every test binary import it; keep per-file scenario code, not per-file
+  copies of the double. When a copy cannot be removed, the honest lever is the
+  waived-heuristic path in `merge-pr.sh --accept-codecov-waiver` only for
+  Codecov — Sonar has no waiver, so a copy must go.
+- References: `scripts/check-test-fixture-duplication.sh`,
+  `.agents/skills/coverage-waivers/SKILL.md`,
+  `.agents/skills/pr-readiness/SKILL.md`, `do-harness.toml`.
+
+## LESSON-096: A prepared-but-untagged version dead-ends `release-manager prepare` (2026-12-08)
+
+- Issue: the workspace version was `0.2.0`, `CHANGELOG.md` already carried a
+  dated `## [0.2.0]` section, no `v0.2.0` tag existed, and 57 commits sat under
+  `## [Unreleased]`. `release-manager.sh next` answered `next=0.2.0` (the bump
+  from the last tag, `v0.1.50`), and `prepare 0.2.0` refused with
+  `'0.2.0' does not supersede the current 0.2.0`. Neither the computed next
+  version nor the documented prepare path could move the release forward.
+- Root cause: `prepare` is idempotent by design — it will not rewrite a version
+  section that already exists — but nothing consumes the other half of that
+  state: a version already written into the manifests *without* a tag. The gap
+  is invisible to every sensor that reads one artefact: `release-version` sees a
+  manifest/CHANGELOG pair that agrees, and the cadence manager reports ordinary
+  `commit_limit` drift.
+- Why it matters: the canonical path (`next` → `prepare` → merge → `ship`)
+  silently has no step that folds `Unreleased` into an already-prepared section,
+  so the release either stalls or ships notes that predate the commits it
+  publishes.
+- Detection: compare three facts, not two — workspace version, the newest
+  `## [x.y.z]` heading, and `git tag --list "v<version>"`. Version equals the
+  newest heading while that tag is absent means the fold is outstanding
+  (`git tag --list 'v0.2*'` was empty here).
+- Fix: resolve before `ship` — either fold `## [Unreleased]` into the existing
+  section in a `docs(changelog):` PR (keeping the section's date), or bump past
+  it with `prepare <higher>`; `ship` validates the tag, not the notes, so the
+  choice cannot be deferred to the tag push.
+- References: `.agents/skills/release-guard/SKILL.md`,
+  `scripts/release-manager.sh`, `scripts/check-release-blockers.sh`,
+  [`releasing.md`](../docs/releasing.md).

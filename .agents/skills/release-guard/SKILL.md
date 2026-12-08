@@ -39,6 +39,7 @@ description: "Canonical release workflow for this repo. One path every time: mai
 | Ship while an issue or a PR is still open | The tracker is the pre-release contract: unreleased review gets frozen into a published version. `scripts/check-release-blockers.sh` refuses, and there is **no bypass flag** — implement or explicitly close the work first |
 | Weakening `do_ci_check` at ship time | The gate is the release's only CI proof; weakening it at ship time is forbidden. Per ADR-083, `do_ci_check` machine-filters `schedule`/`workflow_dispatch` as advisory in code |
 | `--skip-local-tests` without `ci-check` parity | Skips the local `validate`/`prepare` gates; only acceptable when a `ci-check` on the **exact** release commit is green (full `ship` already runs it) |
+| Assuming `prepare` will apply a version that is already written | `prepare <v>` refuses a version whose heading already exists above the newest tag (`does not supersede`) — the prepared-but-untagged dead end: workspace `Cargo.toml` already at `0.2.0`, `## [0.2.0]` already curated, and `git tag --list` has no `v0.2.0`. `next` then keeps deriving `0.2.0`, so the loop never opens. Diagnose with all three (`grep '^version' Cargo.toml`, the newest `## [` heading, `git tag --list 'v0.*' \| tail -1`); the exit is folding `## [Unreleased]` into the prepared heading as a `docs(changelog):` PR, or preparing a **higher** version — never editing the tag or retagging (LESSON-096) |
 | Multiple competing “release procedures” | This skill + `release-manager.sh` only |
 
 ## Agent checklist (every release)

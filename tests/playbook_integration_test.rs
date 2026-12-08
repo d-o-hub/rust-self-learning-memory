@@ -166,6 +166,7 @@ async fn feedback_accepts_the_pattern_cited_for_a_step() {
     // must accept it without the session carrying a per-step field.
     memory
         .record_recommendation_feedback(RecommendationFeedback {
+            revision: 0,
             session_id: attributed.session.session_id,
             applied_pattern_ids: vec![cited.to_string()],
             consulted_episode_ids: Vec::new(),

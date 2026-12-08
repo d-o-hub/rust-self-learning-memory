@@ -63,6 +63,7 @@ async fn redb_lists_all_recommendation_history() {
     let feedback: Vec<RecommendationFeedback> = sessions
         .iter()
         .map(|s| RecommendationFeedback {
+            revision: 0,
             session_id: s.session_id,
             applied_pattern_ids: s.recommended_pattern_ids.clone(),
             consulted_episode_ids: vec![],

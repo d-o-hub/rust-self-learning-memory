@@ -171,7 +171,7 @@ impl RedbStorage {
         feedback: &RecommendationFeedback,
     ) -> Result<()> {
         let db = Arc::clone(&self.db);
-        let feedback_bytes = postcard::to_allocvec(feedback).map_err(|e| {
+        let feedback_bytes = crate::feedback_codec::encode(feedback).map_err(|e| {
             Error::Storage(format!(
                 "Failed to serialize recommendation feedback: {}",
                 e
@@ -209,12 +209,17 @@ impl RedbStorage {
         .await
     }
 
+    /// Read one feedback row, accepting pre-#1336 rows without ordering metadata.
     pub async fn get_recommendation_feedback(
         &self,
         session_id: Uuid,
     ) -> Result<Option<RecommendationFeedback>> {
-        self.read_postcard_entry(RECOMMENDATION_FEEDBACK_TABLE, session_id.to_string())
-            .await
+        self.read_postcard_entry_with(
+            RECOMMENDATION_FEEDBACK_TABLE,
+            session_id.to_string(),
+            crate::feedback_codec::decode,
+        )
+        .await
     }
 
     /// List every persisted recommendation session (ADR-082).
@@ -224,17 +229,29 @@ impl RedbStorage {
     }
 
     /// List every persisted recommendation feedback (ADR-082).
+    ///
+    /// Rows written before the ordering `revision` field existed stay readable
+    /// (they decode at revision `0`), so a cold ranking rebuild never loses
+    /// legacy history.
     pub async fn list_recommendation_feedback(&self) -> Result<Vec<RecommendationFeedback>> {
-        self.collect_postcard_entries::<RecommendationFeedback>(RECOMMENDATION_FEEDBACK_TABLE)
-            .await
+        self.collect_postcard_entries_with(
+            RECOMMENDATION_FEEDBACK_TABLE,
+            crate::feedback_codec::decode,
+        )
+        .await
     }
 
     pub async fn get_recommendation_stats(&self) -> Result<RecommendationStats> {
         let sessions = self
             .collect_postcard_entries::<RecommendationSession>(RECOMMENDATION_SESSIONS_TABLE)
             .await?;
+        // Legacy-tolerant: statistics must count rows written before the
+        // ordering revision existed (issue #1336).
         let feedback = self
-            .collect_postcard_entries::<RecommendationFeedback>(RECOMMENDATION_FEEDBACK_TABLE)
+            .collect_postcard_entries_with(
+                RECOMMENDATION_FEEDBACK_TABLE,
+                crate::feedback_codec::decode,
+            )
             .await?;
 
         let mut stats = RecommendationStats {
@@ -297,6 +314,22 @@ impl RedbStorage {
     where
         T: DeserializeOwned + Send + 'static,
     {
+        self.read_postcard_entry_with(table, key, |bytes| postcard::from_bytes(bytes))
+            .await
+    }
+
+    /// [`Self::read_postcard_entry`] with an injected decoder, so a type whose
+    /// wire shape gained a backwards-compatible field (feedback's ordering
+    /// revision) can fall back to its legacy shape.
+    async fn read_postcard_entry_with<T>(
+        &self,
+        table: TableDefinition<'static, &'static str, &'static [u8]>,
+        key: String,
+        decode: fn(&[u8]) -> std::result::Result<T, postcard::Error>,
+    ) -> Result<Option<T>>
+    where
+        T: Send + 'static,
+    {
         let db = Arc::clone(&self.db);
 
         with_db_timeout(move || {
@@ -310,7 +343,7 @@ impl RedbStorage {
                 .get(key.as_str())
                 .map_err(|e| Error::Storage(format!("Failed to read value: {}", e)))?;
             if let Some(value) = guard {
-                let entry = postcard::from_bytes(value.value())
+                let entry = decode(value.value())
                     .map_err(|e| Error::Storage(format!("Failed to deserialize entry: {}", e)))?;
                 Ok(Some(entry))
             } else {
@@ -326,6 +359,20 @@ impl RedbStorage {
     ) -> Result<Vec<T>>
     where
         T: DeserializeOwned + Send + 'static,
+    {
+        self.collect_postcard_entries_with(table, |bytes| postcard::from_bytes(bytes))
+            .await
+    }
+
+    /// [`Self::collect_postcard_entries`] with an injected decoder (see
+    /// [`Self::read_postcard_entry_with`]).
+    async fn collect_postcard_entries_with<T>(
+        &self,
+        table: TableDefinition<'static, &'static str, &'static [u8]>,
+        decode: fn(&[u8]) -> std::result::Result<T, postcard::Error>,
+    ) -> Result<Vec<T>>
+    where
+        T: Send + 'static,
     {
         let db = Arc::clone(&self.db);
 
@@ -344,7 +391,7 @@ impl RedbStorage {
             for result in iter {
                 let (_key, value) = result
                     .map_err(|e| Error::Storage(format!("Failed to read table entry: {}", e)))?;
-                let entry = postcard::from_bytes(value.value())
+                let entry = decode(value.value())
                     .map_err(|e| Error::Storage(format!("Failed to deserialize entry: {}", e)))?;
                 entries.push(entry);
             }

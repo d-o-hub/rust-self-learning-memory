@@ -57,6 +57,7 @@ pub mod embedding_activation;
 mod episode;
 mod episode_deletion;
 mod eviction;
+mod feedback_revision;
 pub mod filters;
 mod init;
 mod learning;

@@ -15,7 +15,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use do_memory_core::memory::attribution::{RecommendationFeedback, RecommendationSession};
+use do_memory_core::memory::attribution::{
+    LegacyRecommendationFeedback, RecommendationFeedback, RecommendationSession,
+};
 use do_memory_core::{PersistenceReceipt, TaskOutcome};
 use uuid::Uuid;
 
@@ -31,6 +33,7 @@ fn test_session() -> RecommendationSession {
 
 fn test_feedback() -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id: Uuid::new_v4(),
         applied_pattern_ids: vec!["pattern-a".to_string()],
         consulted_episode_ids: vec![Uuid::new_v4()],
@@ -82,6 +85,57 @@ fn recommendation_feedback_postcard_round_trips() {
     let bytes = postcard::to_allocvec(&feedback).expect("feedback must postcard-serialize");
     let decoded: RecommendationFeedback =
         postcard::from_bytes(&bytes).expect("feedback must postcard-deserialize");
+    assert_eq!(decoded, feedback);
+}
+
+/// Issue #1336: the ordering `revision` reaches postcard storage, so the
+/// pre-change shape must stay decodable through its exact five-field mirror,
+/// and the new field must not introduce a tagged enum.
+#[test]
+fn legacy_feedback_bytes_stay_readable_through_the_legacy_mirror() {
+    // Arrange: bytes exactly as a pre-#1336 process wrote them.
+    let current = test_feedback();
+    let legacy = LegacyRecommendationFeedback::from(current.clone());
+    let legacy_bytes =
+        postcard::to_allocvec(&legacy).expect("legacy shape must postcard-serialize");
+
+    // Act
+    let as_current = postcard::from_bytes::<RecommendationFeedback>(&legacy_bytes);
+    let as_legacy = postcard::from_bytes::<LegacyRecommendationFeedback>(&legacy_bytes)
+        .expect("the legacy mirror must decode the legacy bytes");
+
+    // Assert: postcard is not self-describing (hence the mirror), and the
+    // decoded record is the legacy one with no ordering metadata.
+    assert!(
+        as_current.is_err(),
+        "a legacy row must not decode as the current shape"
+    );
+    let recovered = RecommendationFeedback::from(as_legacy);
+    assert_eq!(
+        recovered.revision,
+        RecommendationFeedback::UNORDERED_REVISION,
+        "legacy rows carry no ordering metadata"
+    );
+    assert_eq!(recovered.session_id, current.session_id);
+    assert_eq!(recovered.applied_pattern_ids, current.applied_pattern_ids);
+    assert_eq!(recovered.outcome, current.outcome);
+}
+
+/// The `revision` field is a plain scalar: it survives the postcard round trip
+/// and needs no tag, which is what keeps the persisted type postcard-safe.
+#[test]
+fn feedback_revision_survives_postcard_without_tagging() {
+    // Arrange
+    let mut feedback = test_feedback();
+    feedback.revision = 7;
+
+    // Act
+    let bytes = postcard::to_allocvec(&feedback).expect("feedback must serialize");
+    let decoded: RecommendationFeedback =
+        postcard::from_bytes(&bytes).expect("feedback must deserialize");
+
+    // Assert
+    assert_eq!(decoded.revision, 7);
     assert_eq!(decoded, feedback);
 }
 
@@ -165,6 +219,7 @@ fn persisted_types_do_not_embed_a_receipt() {
         "consulted_episode_ids",
         "outcome",
         "agent_rating",
+        "revision",
     ] {
         assert!(
             feedback_obj.contains_key(key),

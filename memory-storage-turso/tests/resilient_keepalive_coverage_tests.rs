@@ -397,6 +397,7 @@ mod resilient_tests {
             .unwrap();
 
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["pattern-1".to_string()],
             consulted_episode_ids: vec![],

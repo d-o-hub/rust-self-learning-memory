@@ -252,6 +252,7 @@ fn test_session(episode_id: Uuid) -> RecommendationSession {
 
 fn test_feedback(session_id: Uuid) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["pattern-a".to_string()],
         consulted_episode_ids: vec![],
@@ -545,6 +546,7 @@ async fn attributed_pattern_session_survives_restart_when_durable() {
         Arc::new(InertBackend) as Arc<dyn StorageBackend>,
     );
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["pattern-a".to_string()],
         consulted_episode_ids: vec![],

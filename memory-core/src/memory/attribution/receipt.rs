@@ -11,6 +11,14 @@
 //! `RecommendationFeedback` are postcard-encoded by the redb backend and carry
 //! no receipt field. Adding one would change their wire shape and break
 //! existing persisted data.
+//!
+//! `RecommendationFeedback` did gain one trailing field (the ordering
+//! `revision`, issue #1336), which postcard cannot read out of rows written
+//! before it existed. That is handled explicitly: the redb codec falls back to
+//! `LegacyRecommendationFeedback` (the exact five-field pre-change shape), so
+//! old rows stay readable. Any further field needs the same treatment, and any
+//! new type that reaches postcard storage must stay externally tagged — postcard
+//! cannot deserialize internally-tagged enums at all.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

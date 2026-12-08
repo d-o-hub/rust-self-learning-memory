@@ -55,6 +55,7 @@ fn failure() -> TaskOutcome {
 
 fn make_feedback(session: usize, applied: &[String], positive: bool) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id: session_id(session),
         applied_pattern_ids: applied.to_vec(),
         consulted_episode_ids: vec![],

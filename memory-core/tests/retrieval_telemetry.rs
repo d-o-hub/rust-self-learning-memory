@@ -110,6 +110,7 @@ async fn feedback_signal_recorded_on_accept() {
     let (_, _, feedback_before) = counters();
     memory
         .record_recommendation_feedback(RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["p1".to_string()],
             consulted_episode_ids: vec![],

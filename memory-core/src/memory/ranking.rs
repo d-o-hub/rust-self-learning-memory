@@ -6,7 +6,11 @@
 //! changed session's contribution is recomputed); the canonical full rebuild is
 //! used for the cold start, as the fallback when the incremental path cannot
 //! prove it is equivalent, and whenever an index mutation races a rebuild's
-//! history scan. The index is a deterministic reduction of (in-process tracker ∪
+//! history scan. Feedback candidates from the different stores are reconciled by
+//! one shared rule (highest revision, then source authority — see
+//! [`crate::memory::attribution`]), which is also what the direct feedback
+//! lookup uses, so a partially persisted replacement cannot be read two ways.
+//! The index is a deterministic reduction of (in-process tracker ∪
 //! capability-gated durable history), converging to a pure function of durable
 //! history after a cold restart; a failed or partial refresh degrades safely:
 //! errors are logged and the derived state is rebuilt (rollback-safe) on the
@@ -19,7 +23,9 @@ use tracing::warn;
 
 use super::SelfLearningMemory;
 use crate::StorageBackend;
-use crate::memory::attribution::{RankingIndex, RecommendationFeedback, RecommendationSession};
+use crate::memory::attribution::{
+    FeedbackResolver, FeedbackSource, RankingIndex, RecommendationFeedback, RecommendationSession,
+};
 
 impl SelfLearningMemory {
     /// Ensure `ranking_index` has been loaded from durable history at least once.
@@ -29,6 +35,17 @@ impl SelfLearningMemory {
         }
         self.refresh_ranking_index().await;
         self.ranking_loaded.store(true, Ordering::Release);
+    }
+
+    /// Current learned boost for `pattern_id`, loading the ranking index if needed.
+    ///
+    /// Exposes the derived weight that re-ranks recommendations
+    /// ([`RankingIndex::boost`]) so callers — and the regression tests for
+    /// issue #1336 — can observe that a session contributed exactly once. The
+    /// value is `0.0` when the pattern has no applied feedback.
+    pub async fn learned_feedback_boost(&self, pattern_id: &str) -> f32 {
+        self.ensure_ranking_index_loaded().await;
+        self.ranking_index_snapshot().await.boost(pattern_id)
     }
 
     /// Take an owned snapshot of the derived ranking index (read-then-release).
@@ -50,13 +67,19 @@ impl SelfLearningMemory {
     /// Rebuild `ranking_index` from the in-process tracker and every capable
     /// durable backend's recommendation history.
     ///
-    /// Merge order: capable durable backends are loaded first, then the
-    /// in-process tracker overwrites them (a `HashMap` insert is last-write-
-    /// wins). The tracker is updated *before* persistence, so it is never older
-    /// than a durable row for the same session; preferring it guarantees
-    /// "latest feedback wins" even when persisting the newest record fails and
-    /// a stale durable row remains. After a cold restart the tracker is empty,
-    /// so the index is a pure function of capability-gated durable history.
+    /// Feedback uses the shared replacement rule of
+    /// [`crate::memory::attribution`]'s revision module (issue #1336): the
+    /// highest revision wins and equal revisions fall back to source authority
+    /// (tracker, then Turso, then redb) — never to merge order. That is the same
+    /// rule the direct feedback lookup applies, so a partial write can no longer
+    /// show one contribution through the lookup and credit another through
+    /// ranking.
+    ///
+    /// Sessions are merged durable-first with the in-process tracker last (a
+    /// `HashMap` insert is last-write-wins); the tracker is updated *before*
+    /// persistence, so it is never older than a durable row for the same
+    /// session. After a cold restart the tracker is empty, so the index is a
+    /// pure function of capability-gated durable history.
     ///
     /// History is gathered without holding `ranking_index` (AGENTS.md: no lock
     /// across `.await`), so an incremental
@@ -126,39 +149,53 @@ impl SelfLearningMemory {
         &self,
     ) -> (Vec<RecommendationSession>, Vec<RecommendationFeedback>) {
         let mut sessions: HashMap<uuid::Uuid, RecommendationSession> = HashMap::new();
-        let mut feedback: HashMap<uuid::Uuid, RecommendationFeedback> = HashMap::new();
+        let mut feedback = FeedbackResolver::new();
 
         // Durable capable backends (Turso then cache/redb); errors → warn! and
         // continue (derived state is rollback-safe and rebuilt on refresh).
+        // Feedback candidates are resolved by revision/authority, not by the
+        // order they arrive in.
         if let Some(t) = &self.turso_storage {
-            merge_backend_ranking_history(t.as_ref(), &mut sessions, &mut feedback).await;
+            merge_backend_ranking_history(
+                t.as_ref(),
+                FeedbackSource::Durable,
+                &mut sessions,
+                &mut feedback,
+            )
+            .await;
         }
         if let Some(c) = &self.cache_storage {
-            merge_backend_ranking_history(c.as_ref(), &mut sessions, &mut feedback).await;
+            merge_backend_ranking_history(
+                c.as_ref(),
+                FeedbackSource::Cache,
+                &mut sessions,
+                &mut feedback,
+            )
+            .await;
         }
 
-        // In-process tracker last (authoritative — see doc comment).
+        // In-process tracker (the process's latest accepted write, and the
+        // highest-authority tie-break — see the module docs).
         for s in self.recommendation_tracker.get_all_sessions().await {
             sessions.insert(s.session_id, s);
         }
-        for f in self.recommendation_tracker.get_all_feedback().await {
-            feedback.insert(f.session_id, f);
-        }
+        feedback.offer_all(
+            FeedbackSource::Tracker,
+            self.recommendation_tracker.get_all_feedback().await,
+        );
 
-        (
-            sessions.into_values().collect(),
-            feedback.into_values().collect(),
-        )
+        (sessions.into_values().collect(), feedback.into_records())
     }
 }
 
 /// Best-effort merge of one durable backend's recommendation history into the
-/// in-process maps. Non-capable backends and list failures contribute nothing
-/// (failures are logged), so the derived index stays deterministic.
+/// in-process accumulator. Non-capable backends and list failures contribute
+/// nothing (failures are logged), so the derived index stays deterministic.
 async fn merge_backend_ranking_history(
     backend: &dyn StorageBackend,
+    source: FeedbackSource,
     sessions: &mut HashMap<uuid::Uuid, RecommendationSession>,
-    feedback: &mut HashMap<uuid::Uuid, RecommendationFeedback>,
+    feedback: &mut FeedbackResolver,
 ) {
     if !backend.supports_ranking_adaptation() {
         return;
@@ -170,9 +207,7 @@ async fn merge_backend_ranking_history(
         Err(e) => warn!(error = %e, "ranking: sessions list failed"),
     }
     match backend.list_recommendation_feedback().await {
-        Ok(vs) => {
-            feedback.extend(vs.into_iter().map(|f| (f.session_id, f)));
-        }
+        Ok(vs) => feedback.offer_all(source, vs),
         Err(e) => warn!(error = %e, "ranking: feedback list failed"),
     }
 }

@@ -137,6 +137,7 @@ impl RecommendationFeedbackTools {
 
         // Create feedback
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id,
             applied_pattern_ids: input.applied_pattern_ids.clone(),
             consulted_episode_ids,

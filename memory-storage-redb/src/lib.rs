@@ -114,6 +114,7 @@ mod embeddings_impl;
 mod episodes;
 mod episodes_queries;
 mod episodes_summaries;
+mod feedback_codec;
 mod heuristics;
 mod patterns;
 mod persistence;

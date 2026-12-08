@@ -52,6 +52,7 @@
 //!
 //! // 2. Later, record feedback when the agent completes the task
 //! let feedback = RecommendationFeedback {
+//!     revision: 0,
 //!     session_id,
 //!     applied_pattern_ids: vec!["pattern-123".to_string()],
 //!     consulted_episode_ids: vec![],
@@ -71,6 +72,7 @@
 
 mod ranking;
 mod receipt;
+mod revision;
 mod tracker;
 mod types;
 
@@ -79,7 +81,9 @@ pub use ranking::{
     RankingIndex,
 };
 pub use receipt::{AttributedPatternResult, AttributedPlaybookResult, PersistenceReceipt};
+pub(crate) use revision::{FeedbackCandidate, FeedbackResolver, FeedbackSource, resolve_accepted};
 pub use tracker::RecommendationTracker;
 pub use types::{
-    RecommendationFeedback, RecommendationSession, RecommendationStats, SessionWithFeedback,
+    LegacyRecommendationFeedback, RecommendationFeedback, RecommendationSession,
+    RecommendationStats, SessionWithFeedback,
 };

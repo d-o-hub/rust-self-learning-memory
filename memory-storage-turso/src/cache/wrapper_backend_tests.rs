@@ -175,6 +175,7 @@ async fn test_storage_backend_recommendations() {
     assert!(by_ep.is_some());
 
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id: session.session_id,
         applied_pattern_ids: vec!["p1".into()],
         consulted_episode_ids: vec![],

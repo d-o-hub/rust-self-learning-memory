@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replacement recommendation feedback resolves through one accepted revision
+  everywhere (#1336). A replacement that lands on one backend and fails on the
+  other no longer lets the direct lookup and the cold ranking rebuild disagree:
+  the memory layer stamps a per-session `revision` once, before the record
+  reaches the tracker or any backend, and every reader applies the same rule —
+  highest revision wins, equal revisions are the same accepted contribution, and
+  legacy rows (revision 0, no ordering metadata) tie-break by source authority
+  (tracker, then Turso, then redb). Replaying the accepted contribution keeps its
+  revision, so `repair_recommendation_feedback` repairs the store that missed the
+  write without double-counting the session or reverting to the replaced value,
+  and pre-change postcard rows still decode.
 - Incremental sync checkpoints belong to the cache that wrote them (#1331).
   The durable watermark was a single source-side figure, so a source that had
   already synced cache A handed A's timestamp to a newly attached, empty cache B,

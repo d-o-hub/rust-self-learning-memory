@@ -105,6 +105,7 @@ fn sample_session() -> RecommendationSession {
 
 fn sample_feedback(session_id: Uuid) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec![],
         consulted_episode_ids: vec![],

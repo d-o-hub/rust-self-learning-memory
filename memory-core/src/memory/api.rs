@@ -182,6 +182,7 @@ impl SelfLearningMemory {
     /// let memory = SelfLearningMemory::new();
     ///
     /// let feedback = RecommendationFeedback {
+    ///     revision: 0,
     ///     session_id: Uuid::new_v4(),
     ///     applied_pattern_ids: vec!["pattern-123".to_string()],
     ///     consulted_episode_ids: vec![],
@@ -213,6 +214,11 @@ impl SelfLearningMemory {
             self.fetch_session_by_id_from_storage(feedback.session_id)
                 .await;
         }
+
+        // Issue #1336: stamp the accepted revision before the record reaches the
+        // tracker or a backend, so every store holds either this exact record or
+        // an older one and both readers agree after a partial write.
+        let feedback = self.assign_feedback_revision(feedback).await;
 
         self.recommendation_tracker
             .record_feedback(feedback.clone())
@@ -249,6 +255,10 @@ impl SelfLearningMemory {
                     .await
             }
         };
+
+        // Issue #1336: stamp the accepted revision before the record reaches the
+        // tracker or a backend (see `record_recommendation_feedback`).
+        let feedback = self.assign_feedback_revision(feedback).await;
 
         // ADR-080 §4: integrity checks (unknown session / non-recommended IDs).
         self.recommendation_tracker

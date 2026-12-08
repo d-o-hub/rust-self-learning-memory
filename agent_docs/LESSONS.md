@@ -2453,3 +2453,35 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
 - References: `.agents/skills/release-guard/SKILL.md`,
   `scripts/release-manager.sh`, `scripts/check-release-blockers.sh`,
   [`releasing.md`](../docs/releasing.md).
+
+## LESSON-097: A gate that reuses a prebuilt binary must prove the binary's feature set (2026-12-08)
+
+- Issue: `./scripts/dogfood-coding-workflow.sh` reported 24 passed / 1 failed with
+  `durable SQLite sibling not found`, and the missing file claimed the product had
+  stopped persisting to Turso. The reused `target/debug/do-memory-cli` had been
+  built by an earlier `cargo build` **without** `--features turso`, because the
+  script skipped its own build whenever *any* binary existed at that path.
+- Root cause: `apply_db_path_override` has two behaviours. With the `turso`
+  feature it derives siblings (`memory.redb` -> `memory.db`); without it, it
+  assigns the user path to `db_path` **and** `redb_path`, so redb creates the
+  `--db-path` file itself. The script's durability check then looked for a
+  sibling that a redb-only build can never produce. Both files measured
+  69 632 bytes and carried the `redb\x1a\n` magic, which is what identified the
+  verdict as a property of the binary rather than the code.
+- Why it matters: the gate spent a debugging cycle on a defect that did not
+  exist, and the opposite mistake is worse — a stale artifact can also make a
+  broken product look green, because the binary under test is not the tree.
+- Detection: `head -c 8 <file> | xxd` distinguishes `redb\x1a\n` from
+  `SQLite f...`; a durability check that asserts a Turso sibling must first
+  prove the CLI writes one (create an episode into a throwaway directory and
+  look for `memory.db` beside `memory.redb`).
+- Fix: `scripts/dogfood-coding-workflow.sh` now always asks for the feature set
+  it tests (`cargo build -p do-memory-cli --features turso` is incremental, so
+  it costs nothing after the first run) and probes `DO_MEMORY_CLI` when a
+  caller supplies one, failing with "has no Turso handle ... rebuild it with
+  --features turso" instead of the downstream symptom. Generalise: a gate that
+  reuses a cached artifact asserts the artifact's *configuration*, not its
+  existence.
+- References: `scripts/dogfood-coding-workflow.sh`,
+  `memory-cli/src/config/cli_overrides.rs`, `.agents/skills/build-rust/SKILL.md`,
+  `.agents/skills/test-runner/SKILL.md`.

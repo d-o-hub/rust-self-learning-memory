@@ -82,3 +82,25 @@ cargo build --release --workspace && strip target/release/do-memory-mcp
 ## References
 
 ADR-032 (Disk Space), ADR-036 (Dependency Deduplication)
+
+## A reused artifact must prove its feature set
+
+`cargo build` output is cached by *path*, not by the flags that produced it, so a
+`target/debug/<bin>` left behind by an unrelated build can be picked up by a gate
+that only checks `[[ -x "$BIN" ]]`. This CLI has two behaviours behind that path:
+with `turso`, `--db-path x.redb` derives a sibling `x.db`; without it, the same
+path is handed to redb for both tiers. A dogfood run that asserted the sibling
+therefore reported a persistence bug the product did not have (LESSON-097).
+
+Rules:
+
+- Ask for the feature set you test on every run. `cargo build ... --features turso`
+  is incremental — it costs nothing after the first build — while the `-x` check
+  saves a second and can invent a defect.
+- When a caller supplies the binary (`DO_MEMORY_CLI=...`), probe the capability
+  rather than trusting the path: run one command into a throwaway directory and
+  assert the artefact the feature produces.
+- Distinguish the two files if a verdict looks wrong:
+  `head -c 8 <file> | xxd` shows `redb\x1a\n` versus `SQLite f...`.
+- The dangerous direction is the other one: a stale artefact can also make a
+  broken tree look green, because the binary under test is not the tree.

@@ -23,9 +23,13 @@ use chrono::{DateTime, Utc};
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities, SyncWatermarkBackend};
 use do_memory_core::sync::SyncDestination;
 use do_memory_core::{Episode, Error, Result, TaskContext, TaskType};
+use do_memory_storage_redb::RedbStorage;
+use do_memory_storage_turso::TursoStorage;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use tempfile::TempDir;
 use uuid::Uuid;
 
 /// Build the episode shape the sync path reads, described as `Task {label}`.
@@ -392,4 +396,72 @@ impl StorageBackend for ScriptedBackend {
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
         Err(Error::capability_unavailable("get_embeddings_batch"))
     }
+}
+
+// ============================================================================
+// Real-backend fixtures (issue #1331)
+// ============================================================================
+
+/// A Turso source backed by a local file database.
+pub async fn create_test_turso() -> anyhow::Result<(TursoStorage, TempDir)> {
+    let dir = TempDir::new()?;
+    let db_path = dir.path().join("test_turso.db");
+
+    let db = libsql::Builder::new_local(&db_path)
+        .build()
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to create test database: {e}"))?;
+
+    let storage = TursoStorage::from_database(db)?;
+    storage.initialize_schema().await?;
+    Ok((storage, dir))
+}
+
+/// An empty redb cache.
+pub async fn create_test_redb() -> anyhow::Result<(RedbStorage, TempDir)> {
+    let dir = TempDir::new()?;
+    let storage = RedbStorage::new(&dir.path().join("test.redb"))
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to create redb storage: {e}"))?;
+    Ok((storage, dir))
+}
+
+/// Write `count` records with strictly increasing modification times.
+///
+/// Returns the ids in write order. Turso stamps `modified_at` at write time, so
+/// a short sleep keeps the watermarks distinct instead of collapsing them into
+/// one millisecond.
+pub async fn seed_records(turso: &TursoStorage, count: usize) -> anyhow::Result<Vec<Uuid>> {
+    let mut ids = Vec::with_capacity(count);
+    for i in 0..count {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut episode = Episode::new(
+            format!("Task {i}"),
+            TaskContext::default(),
+            TaskType::Testing,
+        );
+        // An old `start_time` must not matter: the watermark query is keyed on
+        // `modified_at`, not on the episode's own timestamps.
+        episode.start_time = Utc::now() - chrono::Duration::hours(2);
+        ids.push(episode.episode_id);
+        turso.store_episode(&episode).await?;
+    }
+    Ok(ids)
+}
+
+/// The `(episode_id, modified_at)` rows the source currently holds, ascending.
+pub async fn source_rows(turso: &TursoStorage) -> anyhow::Result<Vec<(Uuid, DateTime<Utc>)>> {
+    Ok(turso
+        .query_episodes_modified_since(DateTime::<Utc>::UNIX_EPOCH, None, Some(1000))
+        .await?
+        .into_iter()
+        .map(|(episode, modified_at)| (episode.episode_id, modified_at))
+        .collect())
+}
+
+/// A baseline watermark that includes every seeded record.
+pub fn baseline() -> DateTime<Utc> {
+    Utc::now() - chrono::Duration::hours(3)
 }

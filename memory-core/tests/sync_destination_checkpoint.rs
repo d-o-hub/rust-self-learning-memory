@@ -11,84 +11,16 @@
 //! Split out of `sync_watermark.rs` so each integration test file stays
 //! reviewable.
 
-use chrono::{DateTime, Utc};
+mod common;
+
+use chrono::Utc;
+use common::sync_support::{
+    baseline, create_test_redb, create_test_turso, seed_records, source_rows,
+};
 use do_memory_core::storage::StorageBackend;
 use do_memory_core::sync::{StorageSynchronizer, SyncDestination};
-use do_memory_core::{Episode, TaskContext, TaskType};
-use do_memory_storage_redb::RedbStorage;
-use do_memory_storage_turso::TursoStorage;
 use std::sync::Arc;
 use std::time::Duration;
-use tempfile::TempDir;
-use uuid::Uuid;
-
-// ============================================================================
-// Fixtures
-// ============================================================================
-
-/// Create a test Turso storage with local file database
-async fn create_test_turso() -> anyhow::Result<(TursoStorage, TempDir)> {
-    let dir = TempDir::new()?;
-    let db_path = dir.path().join("test_turso.db");
-
-    let db = libsql::Builder::new_local(&db_path)
-        .build()
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create test database: {e}"))?;
-
-    let storage = TursoStorage::from_database(db)?;
-    storage.initialize_schema().await?;
-    Ok((storage, dir))
-}
-
-/// Create an empty redb cache
-async fn create_test_redb() -> anyhow::Result<(RedbStorage, TempDir)> {
-    let dir = TempDir::new()?;
-    let storage = RedbStorage::new(&dir.path().join("test.redb"))
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create redb storage: {e}"))?;
-    Ok((storage, dir))
-}
-
-/// Write `count` records with strictly increasing modification times.
-///
-/// Returns the ids in write order. Turso stamps `modified_at` at write time, so
-/// a short sleep keeps the watermarks distinct instead of collapsing them into
-/// one millisecond.
-async fn seed_records(turso: &TursoStorage, count: usize) -> anyhow::Result<Vec<Uuid>> {
-    let mut ids = Vec::with_capacity(count);
-    for i in 0..count {
-        if i > 0 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        let mut episode = Episode::new(
-            format!("Task {i}"),
-            TaskContext::default(),
-            TaskType::Testing,
-        );
-        // An old `start_time` must not matter: the watermark query is keyed on
-        // `modified_at`, not on the episode's own timestamps.
-        episode.start_time = Utc::now() - chrono::Duration::hours(2);
-        ids.push(episode.episode_id);
-        turso.store_episode(&episode).await?;
-    }
-    Ok(ids)
-}
-
-/// The `(episode_id, modified_at)` rows the source currently holds, ascending.
-async fn source_rows(turso: &TursoStorage) -> anyhow::Result<Vec<(Uuid, DateTime<Utc>)>> {
-    Ok(turso
-        .query_episodes_modified_since(DateTime::<Utc>::UNIX_EPOCH, None, Some(1000))
-        .await?
-        .into_iter()
-        .map(|(episode, modified_at)| (episode.episode_id, modified_at))
-        .collect())
-}
-
-/// A baseline watermark that includes every seeded record.
-fn baseline() -> DateTime<Utc> {
-    Utc::now() - chrono::Duration::hours(3)
-}
 
 // ============================================================================
 // Issue #1331 - per-destination checkpoints

@@ -9,40 +9,13 @@
 mod common;
 
 use chrono::{DateTime, Utc};
-use common::sync_support::ScriptedBackend;
+use common::sync_support::{ScriptedBackend, create_test_redb, create_test_turso};
 use do_memory_core::storage::StorageBackend;
 use do_memory_core::sync::StorageSynchronizer;
 use do_memory_core::{Episode, TaskContext, TaskType};
-use do_memory_storage_redb::RedbStorage;
-use do_memory_storage_turso::TursoStorage;
 use std::sync::Arc;
 use std::time::Duration;
-use tempfile::TempDir;
 
-/// Create a test Turso storage with local file database
-async fn create_test_turso() -> anyhow::Result<(TursoStorage, TempDir)> {
-    let dir = TempDir::new()?;
-    let db_path = dir.path().join("test_turso.db");
-
-    // Use Builder::new_local for file-based test databases
-    let db = libsql::Builder::new_local(&db_path)
-        .build()
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create test database: {e}"))?;
-
-    let storage = TursoStorage::from_database(db)?;
-    storage.initialize_schema().await?;
-    Ok((storage, dir))
-}
-
-async fn create_test_redb() -> anyhow::Result<(RedbStorage, TempDir)> {
-    let dir = TempDir::new()?;
-    let db_path = dir.path().join("test.redb");
-    let storage = RedbStorage::new(&db_path)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create redb storage: {e}"))?;
-    Ok((storage, dir))
-}
 // ============================================================================
 // Modification-watermark incremental sync (issue #1067)
 // ============================================================================

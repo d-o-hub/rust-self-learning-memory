@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities, SyncWatermarkBackend};
 use do_memory_core::sync::{StorageSynchronizer, SyncDestination, SyncMode};
-use do_memory_core::{Episode, Result, TaskContext, TaskType};
+use do_memory_core::{Episode, Error, Result, TaskContext, TaskType};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -156,22 +156,22 @@ impl StorageBackend for ScriptedSource {
     }
 
     async fn store_pattern(&self, _pattern: &do_memory_core::Pattern) -> Result<()> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("store_pattern"))
     }
 
     async fn get_pattern(
         &self,
         _id: do_memory_core::episode::PatternId,
     ) -> Result<Option<do_memory_core::Pattern>> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("get_pattern"))
     }
 
     async fn store_heuristic(&self, _heuristic: &do_memory_core::Heuristic) -> Result<()> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("store_heuristic"))
     }
 
     async fn get_heuristic(&self, _id: Uuid) -> Result<Option<do_memory_core::Heuristic>> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("get_heuristic"))
     }
 
     async fn query_episodes_since(
@@ -179,7 +179,7 @@ impl StorageBackend for ScriptedSource {
         _since: DateTime<Utc>,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("scripted backend only supports watermark queries")
+        Err(Error::capability_unavailable("query_episodes_since"))
     }
 
     async fn query_episodes_by_metadata(
@@ -188,27 +188,27 @@ impl StorageBackend for ScriptedSource {
         _value: &str,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("query_episodes_by_metadata"))
     }
 
     async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> Result<()> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("store_embedding"))
     }
 
     async fn get_embedding(&self, _id: &str) -> Result<Option<Vec<f32>>> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("get_embedding"))
     }
 
     async fn delete_embedding(&self, _id: &str) -> Result<bool> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("delete_embedding"))
     }
 
     async fn store_embeddings_batch(&self, _embeddings: Vec<(String, Vec<f32>)>) -> Result<()> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("store_embeddings_batch"))
     }
 
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
-        unimplemented!("scripted backend only backs episodes")
+        Err(Error::capability_unavailable("get_embeddings_batch"))
     }
 
     async fn load_sync_watermark(

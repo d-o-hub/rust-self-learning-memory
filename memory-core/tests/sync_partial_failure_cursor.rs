@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities, SyncWatermarkBackend};
 use do_memory_core::sync::{StorageSynchronizer, SyncDestination};
-use do_memory_core::{Episode, Result, TaskContext, TaskType};
+use do_memory_core::{Episode, Error, Result, TaskContext, TaskType};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -96,34 +96,34 @@ impl StorageBackendCapabilities for DurableWatermarkSource {}
 #[async_trait]
 impl StorageBackend for DurableWatermarkSource {
     async fn store_episode(&self, _episode: &Episode) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("store_episode"))
     }
 
     async fn get_episode(&self, _id: Uuid) -> Result<Option<Episode>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("get_episode"))
     }
 
     async fn delete_episode(&self, _id: Uuid) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("delete_episode"))
     }
 
     async fn store_pattern(&self, _pattern: &do_memory_core::Pattern) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("store_pattern"))
     }
 
     async fn get_pattern(
         &self,
         _id: do_memory_core::episode::PatternId,
     ) -> Result<Option<do_memory_core::Pattern>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("get_pattern"))
     }
 
     async fn store_heuristic(&self, _heuristic: &do_memory_core::Heuristic) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("store_heuristic"))
     }
 
     async fn get_heuristic(&self, _id: Uuid) -> Result<Option<do_memory_core::Heuristic>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("get_heuristic"))
     }
 
     async fn query_episodes_since(
@@ -131,7 +131,7 @@ impl StorageBackend for DurableWatermarkSource {
         _since: DateTime<Utc>,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("scripted source only supports watermark queries")
+        Err(Error::capability_unavailable("query_episodes_since"))
     }
 
     async fn query_episodes_by_metadata(
@@ -140,27 +140,27 @@ impl StorageBackend for DurableWatermarkSource {
         _value: &str,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("query_episodes_by_metadata"))
     }
 
     async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("store_embedding"))
     }
 
     async fn get_embedding(&self, _id: &str) -> Result<Option<Vec<f32>>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("get_embedding"))
     }
 
     async fn delete_embedding(&self, _id: &str) -> Result<bool> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("delete_embedding"))
     }
 
     async fn store_embeddings_batch(&self, _embeddings: Vec<(String, Vec<f32>)>) -> Result<()> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("store_embeddings_batch"))
     }
 
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
-        unimplemented!("scripted source is read-only")
+        Err(Error::capability_unavailable("get_embeddings_batch"))
     }
 
     async fn load_sync_watermark(
@@ -286,22 +286,22 @@ impl StorageBackend for BatchFailingCache {
     }
 
     async fn store_pattern(&self, _pattern: &do_memory_core::Pattern) -> Result<()> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("store_pattern"))
     }
 
     async fn get_pattern(
         &self,
         _id: do_memory_core::episode::PatternId,
     ) -> Result<Option<do_memory_core::Pattern>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("get_pattern"))
     }
 
     async fn store_heuristic(&self, _heuristic: &do_memory_core::Heuristic) -> Result<()> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("store_heuristic"))
     }
 
     async fn get_heuristic(&self, _id: Uuid) -> Result<Option<do_memory_core::Heuristic>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("get_heuristic"))
     }
 
     async fn query_episodes_since(
@@ -309,7 +309,7 @@ impl StorageBackend for BatchFailingCache {
         _since: DateTime<Utc>,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("query_episodes_since"))
     }
 
     async fn query_episodes_by_metadata(
@@ -318,27 +318,27 @@ impl StorageBackend for BatchFailingCache {
         _value: &str,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("query_episodes_by_metadata"))
     }
 
     async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> Result<()> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("store_embedding"))
     }
 
     async fn get_embedding(&self, _id: &str) -> Result<Option<Vec<f32>>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("get_embedding"))
     }
 
     async fn delete_embedding(&self, _id: &str) -> Result<bool> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("delete_embedding"))
     }
 
     async fn store_embeddings_batch(&self, _embeddings: Vec<(String, Vec<f32>)>) -> Result<()> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("store_embeddings_batch"))
     }
 
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
-        unimplemented!("cache double only backs episodes")
+        Err(Error::capability_unavailable("get_embeddings_batch"))
     }
 }
 

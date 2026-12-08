@@ -156,3 +156,56 @@ impl SelfLearningMemory {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SelfLearningMemory;
+    use crate::storage::TestStubBackend;
+    use crate::types::MemoryConfig;
+    use std::sync::Arc;
+
+    /// Tier roles for a memory with the requested slots filled.
+    ///
+    /// `with_storage` fills both slots, so a single-slot configuration is built
+    /// by clearing the slot afterwards - the shape a caller would get from a
+    /// durable-only or cache-only wiring.
+    fn roles(durable: bool, cache: bool, aliased: bool) -> Vec<&'static str> {
+        let first: Arc<dyn crate::StorageBackend> = Arc::new(TestStubBackend);
+        let second: Arc<dyn crate::StorageBackend> = if aliased {
+            Arc::clone(&first)
+        } else {
+            Arc::new(TestStubBackend)
+        };
+        let mut memory = SelfLearningMemory::with_storage(MemoryConfig::default(), first, second);
+        if !durable {
+            memory.turso_storage = None;
+        }
+        if !cache {
+            memory.cache_storage = None;
+        }
+        memory
+            .distinct_storage_tiers()
+            .into_iter()
+            .map(|(role, _)| role)
+            .collect()
+    }
+
+    #[test]
+    fn aliased_slots_report_one_storage_tier() {
+        // A redb-only deployment fills both slots with one handle: deleting once
+        // must not report one transient failure as two (issue #1328).
+        assert_eq!(roles(true, true, true), vec!["storage"]);
+    }
+
+    #[test]
+    fn distinct_slots_report_both_tiers() {
+        assert_eq!(roles(true, true, false), vec!["durable", "cache"]);
+    }
+
+    #[test]
+    fn a_single_configured_slot_keeps_its_own_role() {
+        assert_eq!(roles(true, false, false), vec!["durable"]);
+        assert_eq!(roles(false, true, false), vec!["cache"]);
+        assert_eq!(roles(false, false, false), Vec::<&'static str>::new());
+    }
+}

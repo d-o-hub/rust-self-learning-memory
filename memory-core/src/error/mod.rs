@@ -141,18 +141,6 @@ impl DeletionFailures {
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
         self.0.iter().map(|(role, error)| (*role, error.as_str()))
     }
-
-    /// `true` when no tier failed, i.e. the deletion is complete.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Number of tiers that still hold the episode.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
 }
 
 impl std::fmt::Display for DeletionFailures {

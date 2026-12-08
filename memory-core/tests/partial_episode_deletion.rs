@@ -123,20 +123,23 @@ impl StorageBackend for ScriptedBackend {
         Ok(episodes)
     }
 
+    // Capabilities this backend does not script answer `CapabilityUnavailable`
+    // (ADR-081) instead of fabricating a successful write, so an unexpected call
+    // fails the assertion that reaches it.
     async fn store_pattern(&self, _pattern: &Pattern) -> Result<()> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("store_pattern"))
     }
 
     async fn get_pattern(&self, _id: PatternId) -> Result<Option<Pattern>> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("get_pattern"))
     }
 
     async fn store_heuristic(&self, _heuristic: &Heuristic) -> Result<()> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("store_heuristic"))
     }
 
     async fn get_heuristic(&self, _id: Uuid) -> Result<Option<Heuristic>> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("get_heuristic"))
     }
 
     async fn query_episodes_by_metadata(
@@ -145,23 +148,23 @@ impl StorageBackend for ScriptedBackend {
         _value: &str,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        unimplemented!("scripted backend supports the retention scan only")
+        Err(Error::capability_unavailable("query_episodes_by_metadata"))
     }
 
     async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> Result<()> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("store_embedding"))
     }
 
     async fn get_embedding(&self, _id: &str) -> Result<Option<Vec<f32>>> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("get_embedding"))
     }
 
     async fn store_embeddings_batch(&self, _embeddings: Vec<(String, Vec<f32>)>) -> Result<()> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("store_embeddings_batch"))
     }
 
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
-        unimplemented!("scripted backend stores episodes only")
+        Err(Error::capability_unavailable("get_embeddings_batch"))
     }
 }
 
@@ -198,25 +201,57 @@ fn failed_roles(error: &Error) -> Vec<String> {
     }
 }
 
-#[tokio::test]
-async fn partial_cache_delete_is_reported_and_retryable() {
+/// Tier that receives the single scripted deletion failure.
+#[derive(Clone, Copy)]
+enum FailingTier {
+    Durable,
+    Cache,
+}
+
+impl FailingTier {
+    fn role(self) -> &'static str {
+        match self {
+            Self::Durable => "durable",
+            Self::Cache => "cache",
+        }
+    }
+}
+
+/// Seed one episode in both distinct tiers and return the handles with its id.
+async fn seeded_tiers(days_ago: i64) -> (Arc<ScriptedBackend>, Arc<ScriptedBackend>, Uuid) {
     let durable = Arc::new(ScriptedBackend::new());
     let cache = Arc::new(ScriptedBackend::new());
-    let episode = episode_started_days_ago(0);
+    let episode = episode_started_days_ago(days_ago);
     let id = episode.episode_id;
     durable.seed(episode.clone()).await;
-    cache.seed(episode.clone()).await;
+    cache.seed(episode).await;
+    (durable, cache, id)
+}
 
+/// One tier fails its first delete; the call reports it and a retry completes.
+async fn partial_delete_then_retry(failing: FailingTier) {
+    let (durable, cache, id) = seeded_tiers(0).await;
     let memory = memory_over(&durable, &cache);
     assert!(memory.get_episode(id).await.is_ok());
 
-    cache.fail_next_delete().await;
+    let (failing_tier, healthy_tier) = match failing {
+        FailingTier::Durable => (&durable, &cache),
+        FailingTier::Cache => (&cache, &durable),
+    };
+    failing_tier.fail_next_delete().await;
     let error = memory
         .delete_episode(id)
         .await
-        .expect_err("a cache-only failure must not report success");
-    assert_eq!(failed_roles(&error), vec!["cache"]);
-    assert!(cache.holds(id).await, "the failing tier still holds it");
+        .expect_err("a single-tier failure must not report success");
+    assert_eq!(failed_roles(&error), vec![failing.role()]);
+    assert!(
+        failing_tier.holds(id).await,
+        "the failing tier still holds the episode"
+    );
+    assert!(
+        !healthy_tier.holds(id).await,
+        "the tier that agreed already deleted it"
+    );
 
     // The retry finishes the job on both tiers.
     memory
@@ -235,32 +270,43 @@ async fn partial_cache_delete_is_reported_and_retryable() {
 }
 
 #[tokio::test]
-async fn partial_durable_delete_is_reported_and_retryable() {
-    let durable = Arc::new(ScriptedBackend::new());
-    let cache = Arc::new(ScriptedBackend::new());
-    let episode = episode_started_days_ago(0);
-    let id = episode.episode_id;
-    durable.seed(episode.clone()).await;
-    cache.seed(episode.clone()).await;
+async fn partial_cache_delete_is_reported_and_retryable() {
+    partial_delete_then_retry(FailingTier::Cache).await;
+}
 
+#[tokio::test]
+async fn partial_durable_delete_is_reported_and_retryable() {
+    partial_delete_then_retry(FailingTier::Durable).await;
+}
+
+#[tokio::test]
+async fn both_tiers_failing_are_reported_together() {
+    let (durable, cache, id) = seeded_tiers(0).await;
     let memory = memory_over(&durable, &cache);
-    assert!(memory.get_episode(id).await.is_ok());
 
     durable.fail_next_delete().await;
+    cache.fail_next_delete().await;
     let error = memory
         .delete_episode(id)
         .await
-        .expect_err("a durable-only failure must not report success");
-    assert_eq!(failed_roles(&error), vec!["durable"]);
+        .expect_err("a two-tier failure must not report success");
+
+    assert_eq!(failed_roles(&error), vec!["durable", "cache"]);
+    let rendered = error.to_string();
+    assert!(
+        rendered.contains("durable: ") && rendered.contains("; cache: "),
+        "each failing tier is named, separated, and carries its own message, got {rendered}"
+    );
+    // The record stays readable: no tier agreed, and the in-memory copy is only
+    // dropped once all of them do.
+    assert!(memory.get_episode(id).await.is_ok());
 
     memory
         .delete_episode(id)
         .await
-        .expect("retry after recovery must complete");
+        .expect("retry completes once both tiers recover");
     assert!(!durable.holds(id).await);
     assert!(!cache.holds(id).await);
-    let fresh = memory_over(&durable, &cache);
-    assert!(fresh.get_episode(id).await.is_err());
 }
 
 #[tokio::test]
@@ -331,12 +377,7 @@ async fn probe_failure_is_a_backend_error_not_not_found() {
 
 #[tokio::test]
 async fn retention_reports_partial_deletion_and_does_not_count_it() {
-    let durable = Arc::new(ScriptedBackend::new());
-    let cache = Arc::new(ScriptedBackend::new());
-    let episode = episode_started_days_ago(2);
-    let id = episode.episode_id;
-    durable.seed(episode.clone()).await;
-    cache.seed(episode).await;
+    let (durable, cache, id) = seeded_tiers(2).await;
 
     let memory = memory_over(&durable, &cache);
     let policy = EpisodeRetentionPolicy {

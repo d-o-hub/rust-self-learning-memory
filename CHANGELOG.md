@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replacement recommendation feedback resolves through one accepted revision
+  everywhere (#1336). A replacement that lands on one backend and fails on the
+  other no longer lets the direct lookup and the cold ranking rebuild disagree:
+  the memory layer stamps a per-session `revision` once, before the record
+  reaches the tracker or any backend, and every reader applies the same rule —
+  highest revision wins, equal revisions are the same accepted contribution, and
+  legacy rows (revision 0, no ordering metadata) tie-break by source authority
+  (tracker, then Turso, then redb). Replaying the accepted contribution keeps its
+  revision, so `repair_recommendation_feedback` repairs the store that missed the
+  write without double-counting the session or reverting to the replaced value,
+  and pre-change postcard rows still decode.
+
 - Episode deletion is all-or-nothing across storage tiers again (#1328).
   `delete_episode` now deletes once per distinct backend (an aliased redb-only
   configuration no longer reports one transient failure twice), returns a backend

@@ -1,13 +1,15 @@
 //! Key/value metadata helpers backed by the `metadata` table.
 //!
-//! Used for durable synchronizer bookkeeping (the incremental-sync watermark)
-//! and for one-shot migration flags.
+//! Used for durable synchronizer bookkeeping (per-destination incremental-sync
+//! watermarks) and for one-shot migration flags.
+//!
+//! There is no watermark key constant here any more: the key is derived per
+//! destination cache by `do_memory_core::SyncDestination::metadata_key` (issue
+//! #1331), so one source holds an independent checkpoint per cache. The
+//! pre-#1331 single key `sync_watermark_ms` is still produced for
+//! `SyncDestination::legacy`, so existing deployments keep resuming.
 
 use do_memory_core::{Error, Result};
-
-/// Metadata key under which the incremental-sync watermark (milliseconds since
-/// the Unix epoch) is persisted.
-pub(crate) const SYNC_WATERMARK_KEY: &str = "sync_watermark_ms";
 
 /// Metadata key marking that pre-existing episodes have been backfilled into
 /// `episode_revisions`.

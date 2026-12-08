@@ -252,8 +252,13 @@ impl StorageBackend for RedbStorage {
             .await
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        let Some(raw) = self.get_metadata(crate::SYNC_WATERMARK_KEY).await? else {
+    async fn load_sync_watermark(
+        &self,
+        destination: &do_memory_core::SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        // One metadata key per destination cache (issue #1331): a replacement
+        // redb file must not inherit the progress of the file it replaces.
+        let Some(raw) = self.get_metadata(&destination.metadata_key()).await? else {
             return Ok(None);
         };
 
@@ -263,9 +268,13 @@ impl StorageBackend for RedbStorage {
         Ok(chrono::DateTime::from_timestamp_millis(ms))
     }
 
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
+    async fn save_sync_watermark(
+        &self,
+        destination: &do_memory_core::SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
         self.store_metadata(
-            crate::SYNC_WATERMARK_KEY,
+            &destination.metadata_key(),
             &watermark.timestamp_millis().to_string(),
         )
         .await

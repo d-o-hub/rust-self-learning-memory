@@ -12,7 +12,7 @@ use do_memory_core::memory::attribution::{
 use do_memory_core::storage::circuit_breaker::{
     CircuitBreaker, CircuitBreakerConfig, CircuitState,
 };
-use do_memory_core::{Episode, Heuristic, Pattern, Result, StorageBackend};
+use do_memory_core::{Episode, Heuristic, Pattern, Result, StorageBackend, SyncDestination};
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -215,14 +215,27 @@ impl StorageBackend for ResilientStorage {
         .await
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        self.circuit_call(|s| async move { s.load_sync_watermark().await })
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        // `circuit_call` needs a `'static` closure, so the destination travels by
+        // value rather than by reference (issue #1331).
+        let destination = destination.clone();
+        self.circuit_call(move |s| async move { s.load_sync_watermark(&destination).await })
             .await
     }
 
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
-        self.circuit_call(move |s| async move { s.save_sync_watermark(watermark).await })
-            .await
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        let destination = destination.clone();
+        self.circuit_call(
+            move |s| async move { s.save_sync_watermark(&destination, watermark).await },
+        )
+        .await
     }
 
     async fn query_episodes_by_metadata(

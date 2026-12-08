@@ -30,22 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
   nothing could be checked (`python3` absent, not a git work tree), never a pass.
 
-### Fixed
-
-- `scripts/dogfood-coding-workflow.sh` no longer reports a product defect from a
-  stale binary (LESSON-097). It skipped its own `cargo build --features turso`
-  whenever a `target/debug/do-memory-cli` existed, and a binary built without that
-  feature gives one path to both storage tiers — redb then writes the very file the
-  durability check expects the SQLite sibling to be, so the run failed with
-  `durable SQLite sibling not found` while the code was correct. The build now
-  always asks for the feature set the gate tests (incremental, so free after the
-  first run), and a caller-supplied `DO_MEMORY_CLI` is probed by writing one
-  episode into a throwaway directory and asserting the sibling exists. The gate
-  is green end-to-end (25 checks, MCP handshake included) and the CLI's own
-  learning loop runs on the same build: five episodes recorded through
-  `do-memory-cli`, 15 patterns extracted, and `playbook recommend` returning a
-  96% match with per-step pattern attribution.
-
 ### Changed
 
 - Cleanup is now part of the merge, not a later chore: the moment a PR reads
@@ -60,6 +44,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signal.
 
 ### Fixed
+- `scripts/dogfood-coding-workflow.sh` no longer reports a product defect from a
+  stale binary (LESSON-097). It skipped its own `cargo build --features turso`
+  whenever a `target/debug/do-memory-cli` existed, and a binary built without that
+  feature gives one path to both storage tiers — redb then writes the very file the
+  durability check expects the SQLite sibling to be, so the run failed with
+  `durable SQLite sibling not found` while the code was correct. The build now
+  always asks for the feature set the gate tests (incremental, so free after the
+  first run), and a caller-supplied `DO_MEMORY_CLI` is probed by writing one
+  episode into a throwaway directory and asserting the sibling exists. The gate
+  is green end-to-end (25 checks, MCP handshake included) and the CLI's own
+  learning loop runs on the same build: five episodes recorded through
+  `do-memory-cli`, 15 patterns extracted, and `playbook recommend` returning a
+  96% match with per-step pattern attribution.
 
 - Replacement recommendation feedback resolves through one accepted revision
   everywhere (#1336). A replacement that lands on one backend and fails on the
@@ -72,6 +69,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revision, so `repair_recommendation_feedback` repairs the store that missed the
   write without double-counting the session or reverting to the replaced value,
   and pre-change postcard rows still decode.
+- Incremental sync checkpoints belong to the cache that wrote them (#1331).
+  The durable watermark was a single source-side figure, so a source that had
+  already synced cache A handed A's timestamp to a newly attached, empty cache B,
+  which then skipped everything older than A's progress. `load_sync_watermark` /
+  `save_sync_watermark` now take a `SyncDestination`, and both real backends key
+  the record per destination (`sync_watermark_ms` for the pre-#1331 destination,
+  `sync_watermark_ms:dest:<hex>` per scoped id), so a replacement cache
+  bootstraps from its own baseline instead of inheriting another cache's
+  progress. `--force`/`rebuild_cache` scan from the epoch to fill an empty cache,
+  resuming only as each page completes, so an interrupted rebuild never leaves
+  the stale checkpoint of the cache it replaces.
 
 - `do-memory-cli storage sync` reconciles real distinct backends and pages the
   whole modification stream again (#1330). An aliased redb-only configuration is

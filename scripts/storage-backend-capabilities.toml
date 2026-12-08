@@ -287,9 +287,9 @@ justification = "The default raises Error::CapabilityUnavailable with no capabil
 [[method]]
 name = "load_sync_watermark"
 classification = "value-returning-with-typed-fallback"
-justification = "`Ok(None)` is the typed \"no durable progress\" answer, which makes a caller rescan from the start instead of skipping changes; `supports_sync_watermarks()` says whether the basis can be durable."
+justification = "`Ok(None)` is the typed \"no durable progress\" answer for the requested `SyncDestination`, which makes a caller rescan from its baseline instead of skipping changes; `supports_sync_watermarks()` says whether the basis can be durable."
 
 [[method]]
 name = "save_sync_watermark"
 classification = "value-returning-with-typed-fallback"
-justification = "No-op for backends without durable metadata; the run reports its in-memory basis through `supports_sync_watermarks()` rather than presenting itself as resumable."
+justification = "No-op for backends without durable metadata; the run reports its in-memory basis through `supports_sync_watermarks()` rather than presenting itself as resumable, and the write is keyed by the `SyncDestination` so one cache cannot advance another's checkpoint."

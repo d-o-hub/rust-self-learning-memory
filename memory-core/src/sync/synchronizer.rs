@@ -331,7 +331,7 @@ where
     ///
     /// Pages through the source with a bounded keyset scan ordered by
     /// `(modified_at, episode_id)`. The checkpoint of this synchronizer's
-    /// [`SyncDestination`](crate::sync::SyncDestination) advances only after a
+    /// [`SyncDestination`] advances only after a
     /// whole page is written successfully: a query error returns with the prior
     /// checkpoint intact, and a per-episode store error stops the loop before
     /// the failed page so a later run retries it.

@@ -1,0 +1,5 @@
+# Duplicated test-fixture lines (blocks of >= 30 normalised lines shared
+#   by two different files) for scripts/check-test-fixture-duplication.sh
+#   — ratchet ceiling, never raise it: remove the copy, then re-run --write
+# Regenerate with: ./scripts/check-test-fixture-duplication.sh --write
+1185

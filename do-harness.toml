@@ -65,6 +65,7 @@ verification = [
   "yaml-frontmatter",
   "storage-backend-capabilities",
   "quality-gates",
+  "test-fixture-duplication",
 ]
 
 [[sensors]]
@@ -308,6 +309,7 @@ inputs = [
   "scripts/check-release-blockers.sh",
   "scripts/check-shell-counters.sh",
   "scripts/check-storage-backend-capabilities.sh",
+  "scripts/check-test-fixture-duplication.sh",
   "scripts/check-yaml-frontmatter.sh",
   "scripts/code-quality.sh",
   "scripts/do-harness-version.txt",
@@ -319,6 +321,7 @@ inputs = [
   "scripts/release-manager.sh",
   "scripts/shell-counters-baseline.txt",
   "scripts/storage-backend-capabilities.toml",
+  "scripts/test-fixture-duplication-baseline.txt",
   "scripts/test-release-version.sh",
   "scripts/validate-gate-contract.sh",
   "Cargo.toml",
@@ -378,3 +381,22 @@ inputs = [
 name = "quality-gates"
 argv = ["bash", "-c", "QUALITY_GATE_SKIP_DOCTEST=true QUALITY_GATE_SKIP_LOC=true scripts/quality-gates.sh"]
 inputs = ["**/*.rs", "memory-core/src/retrieval/cascade/ontology.json", "**/Cargo.toml", "tests/**", "benches/**", "scripts/quality-gates.sh", ".cargo/config.toml"]
+
+# LESSON (SonarCloud "Duplication on New Code", PRs #1358 / #1360 / #1361): the gate
+# failed three PRs in a row because a test fixture had been copied from one file into
+# another, and it only runs after the push. SonarCloud's copy-paste detector normalises
+# literals, so rewriting a panic/error message or an expected value does NOT clear a
+# finding — the fix is removing the copy (share the fixture/helper, or genuinely rewrite
+# the block). scripts/check-test-fixture-duplication.sh applies the same normalisation
+# locally, before the push, and ratchets the total against
+# scripts/test-fixture-duplication-baseline.txt (the baseline may only go down).
+[[sensors]]
+name = "test-fixture-duplication"
+argv = ["bash", "scripts/check-test-fixture-duplication.sh"]
+inputs = [
+  "**/*.rs",
+  "memory-core/src/retrieval/cascade/ontology.json",
+  "scripts/test-fixture-duplication-baseline.txt",
+  "scripts/check-test-fixture-duplication.sh",
+  ".cargo/config.toml",
+]

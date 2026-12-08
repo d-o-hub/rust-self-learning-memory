@@ -106,8 +106,31 @@ CLI_BIN="${DO_MEMORY_CLI:-$CLI_DEFAULT}"
 MCP_BIN="${DO_MEMORY_MCP:-$MCP_DEFAULT}"
 
 section "Build"
-if [[ -x "$CLI_BIN" ]]; then
-  pass "CLI present: $CLI_BIN"
+# The durability check below asserts a Turso SQLite sibling, which only exists in
+# a build carrying the `turso` feature: `apply_db_path_override` gives a
+# redb-only build ONE path for both tiers and redb writes it. A cached
+# `target/debug/do-memory-cli` from any other build therefore made this gate
+# report "durable SQLite sibling not found" for a product that is fine — a
+# verdict about the binary, not the code (LESSON-097). `cargo build` is incremental, so
+# asking for the feature set every run costs nothing after the first.
+capability_probe() {
+  local probe_dir
+  probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/do-memory-dogfood-probe.XXXXXX")"
+  RUST_LOG=off "$1" --storage-mode local --db-path "$probe_dir/memory.redb" \
+    episode create --task "build capability probe" >/dev/null 2>&1 || true
+  local ok=1
+  [[ -f "$probe_dir/memory.db" ]] && ok=0
+  rm -rf "$probe_dir"
+  return "$ok"
+}
+
+if [[ -n "${DO_MEMORY_CLI:-}" ]]; then
+  if ! capability_probe "$CLI_BIN"; then
+    fail "DO_MEMORY_CLI has no Turso handle: '$CLI_BIN' wrote a redb file where a SQLite sibling was expected. Rebuild it with --features turso."
+    echo "Cannot verify durability with a redb-only binary." >&2
+    exit 1
+  fi
+  pass "CLI present with Turso support: $CLI_BIN"
 else
   echo "  building do-memory-cli --features turso ..."
   if cargo build "${BUILD_FLAGS[@]}" -p do-memory-cli --features turso; then
@@ -115,6 +138,10 @@ else
   else
     fail "CLI build failed"
     echo "Cannot continue without the CLI." >&2
+    exit 1
+  fi
+  if ! capability_probe "$CLI_BIN"; then
+    fail "built CLI has no Turso handle (--features turso produced a redb-only binary)"
     exit 1
   fi
 fi

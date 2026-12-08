@@ -57,7 +57,11 @@ Route every operation: **skill? → script? → Skill + CLI? → task tool.**
 9. **Roast** — independent review for risky changes; verify each finding with primary evidence.
 10. **Merge** — when `check-pr-readiness.sh` is green (every required check and Codacy pass, `MERGEABLE`/`CLEAN`, comments addressed), run `merge-pr.sh <PR> --execute` immediately; do not wait for a separate prompt. Red or pending checks mean wait or fix — never `--admin`.
 11. **Release** — see [Release Process](#release-process).
-12. **Cleanup** — remove worktrees/scaffolds; record lessons.
+12. **Cleanup** — the moment a PR shows `MERGED`, remove its worktree and branch in the
+    same session, unprompted (`git worktree remove ../<wt> && git branch -D <branch> &&
+    git worktree prune`); a merged PR whose worktree still exists is unfinished work.
+    Decide by PR state, never by ancestry (squash-merge hides it — LESSON-094). Then
+    remove scaffolds and record lessons.
 
 Details, evidence requirements, blocked protocol, definition of done: [`agent_docs/coding_workflow.md`](agent_docs/coding_workflow.md).
 
@@ -107,7 +111,7 @@ There is a third tier, **diagnostics**: `scripts/harness-check.sh` is a shim ove
 ## Required Checks Before Commit
 
 - [ ] `do-harness verify --set feedback` (cheap edit-loop check during coding)
-- [ ] `do-harness verify --set verification --strict --record` (pre-completion contract: fmt, check, clippy, loc, deny, lockfile-sync, changelog-headings, shell-counters, lesson-distillation, commit-ci-tokens, agents-md-ids, merge-method, release-blockers, harness-compat, harness-doctrine, docs, test, csm-feature, ignored-tests, lint-suppressions, yaml-frontmatter, storage-backend-capabilities, quality-gates)
+- [ ] `do-harness verify --set verification --strict --record` (pre-completion contract: fmt, check, clippy, loc, deny, lockfile-sync, changelog-headings, shell-counters, lesson-distillation, commit-ci-tokens, agents-md-ids, merge-method, release-blockers, harness-compat, harness-doctrine, docs, test, csm-feature, ignored-tests, lint-suppressions, yaml-frontmatter, storage-backend-capabilities, quality-gates, test-fixture-duplication)
 - [ ] `do-harness status --set verification` (confirm green local evidence boundary)
 - [ ] `git status` — only intended changes staged
 

@@ -283,6 +283,27 @@ the re-run gate output.
 
 ## 12. Cleanup and record
 
+Cleanup starts at the merge, not at the end of the sprint. **As soon as a PR reads
+`MERGED`, remove its worktree and delete its branch — same session, no prompt.**
+A merged PR whose worktree is still on disk is unfinished work, and it is exactly
+how a stale worktree gets reused for the next branch (LESSON-094).
+
+```bash
+gh pr view <n> --json state,mergedAt      # MERGED is the only signal that counts
+git worktree remove ../wt-<slug>          # clean tree removes with no flag
+git branch -D <branch>                    # already squashed into main by the merge
+git worktree prune
+git worktree list                         # must show main (plus still-open PRs) only
+```
+
+Do **not** gate this on `git merge-base --is-ancestor` or `git rev-list --count
+main..branch`: a squash merge leaves the branch tip outside `main`'s history, so
+both report "unmerged" for fully shipped work, and `--force` on that false signal
+either discards work or removes nothing (LESSON-094). `git worktree remove
+--force` is only for a tree you have proved is reproducible (`git diff --stat
+origin/main...HEAD` empty or every hunk already on `main`) — and after a merge,
+that diff shows the change because it landed, so read the PR state instead.
+
 - Remove scaffolds, throwaway scripts, temporary files; prefer
   `./scripts/clean-artifacts.sh` for disk (see [`disk_hygiene.md`](disk_hygiene.md)).
 - Record non-obvious friction as a LESSON in [`LESSONS.md`](LESSONS.md) and, when
@@ -290,7 +311,8 @@ the re-run gate output.
   [`.agents/skills/harness/SKILL.md` § Steering Loop](../.agents/skills/harness/SKILL.md)).
 - Update the status trackers if the sprint scope changed.
 
-**Evidence:** clean `git status`, tracker/LESSONS diff where applicable.
+**Evidence:** clean `git status`, `git worktree list` without the merged branch,
+tracker/LESSONS diff where applicable.
 
 ---
 

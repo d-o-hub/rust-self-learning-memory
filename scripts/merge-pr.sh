@@ -223,3 +223,9 @@ fi
 
 gh pr view "$PR_NUMBER" --repo "$REPO" --json state,mergedAt,mergeCommit \
   --jq '"Merged: " + .state + " at " + (.mergedAt // "?") + " commit " + (.mergeCommit.oid // "?")'
+
+# Cleanup is part of the merge, not a later chore: squash merges hide ancestry, so
+# this reminder names the branch explicitly (LESSON-094).
+HEAD_BRANCH="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json headRefName --jq .headRefName)"
+echo "Cleanup now (do not leave a merged worktree behind):"
+echo "  git worktree remove ../wt-<slug> && git branch -D $HEAD_BRANCH && git worktree prune"

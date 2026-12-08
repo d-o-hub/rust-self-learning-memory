@@ -1,0 +1,10 @@
+{
+  "timestamp": "2026-12-08T15:59:01Z",
+  "sensor": "test-fixture-duplication",
+  "category": "process",
+  "violation_count": 3,
+  "root_cause": "SonarCloud 'Duplication on New Code' went red on three consecutive PRs (#1358 3.2%, #1360 4.0%, #1361 11.2%) because a test fixture written in one test file had been copied into another, and the first evidence arrived only after the push. The attempted fix on #1361 rewrote string literals, which moved the metric the wrong way (163 -> 199 duplicated lines) because the detector fingerprints normalised tokens, not text: identifiers and literals are already collapsed before comparison. No local gate modelled that normalisation, so the copy was invisible until SonarCloud ran.",
+  "guide_updated": ".agents/skills/pr-readiness/SKILL.md gained a 'Sonar duplication on new code' section (triage via /api/duplications/show, never reword; test fixtures hoisted into one helper) plus a bot-feedback row; agent_docs/LESSONS.md LESSON-095 records the measurement. HARNESS.md sensor table + verification set and AGENTS.md's gate list now name the sensor.",
+  "skill_created": false,
+  "resolution": "scripts/check-test-fixture-duplication.sh applies the same literal/comment normalisation locally and reports maximal runs of >=40 normalised lines shared by two different files, ratcheted against scripts/test-fixture-duplication-baseline.txt (84 lines / 2 blocks, may only go down). Registered as the 'test-fixture-duplication' sensor in the verification set, with a four-case --self-test (literal-only copy detected, genuine rewrite ignored, under-threshold ignored, same-file copy ignored) whose non-vacuity was proven by mutating each case."
+}

@@ -7,7 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### CI/CD
+
+- New harness sensor `test-fixture-duplication`
+  (`scripts/check-test-fixture-duplication.sh`, added to the `verification` set)
+  closes the gap that reddened SonarCloud “Duplication on New Code” on three PRs in
+  a row (#1358, #1360, #1361): a test fixture copied from one test file into
+  another was only discoverable after the push. The script normalises the way the
+  vendored detector does — comments stripped, whitespace collapsed, and string,
+  char and numeric literals replaced by placeholders — and reports maximal runs of
+  30 or more normalised lines shared by two *different* files, so a literal-only
+  “rewrite” cannot pass locally while Sonar still fails it; measured the wrong way
+  round on #1361, where rewording messages took the PR from 163 to 199 duplicated
+  lines because the detector fingerprints normalised tokens, not text. The window
+  is 30 rather than 40 because the block Sonar still flagged after #1361's
+  shared-fixture refactor measured 34 normalised lines: a 40-line window modelled
+  the gate without being able to see what it reported. The total ratchets against
+  `scripts/test-fixture-duplication-baseline.txt` (1 185 lines in 34 blocks today,
+  mostly the repeated `StorageBackend` test doubles), and the baseline may only go
+  down: remove the copy, then re-run `--write`. `--self-test` proves the four
+  boundary cases in throwaway trees (literal-only copy detected, genuine rewrite
+  ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
+  nothing could be checked (`python3` absent, not a git work tree), never a pass.
+
+### Changed
+
+- Cleanup is now part of the merge, not a later chore: the moment a PR reads
+  `MERGED`, its worktree and branch are removed in the same session, unprompted.
+  `AGENTS.md` step 12 and `agent_docs/coding_workflow.md` § 12 both state it,
+  `merge-pr.sh` prints the exact cleanup command (with the PR's head branch) after
+  a successful merge, and `git-worktree-manager` gained the rule with the reason it
+  cannot be derived from git — a squash merge leaves the branch tip outside
+  `main`'s history, so `git merge-base --is-ancestor` and `git rev-list --count`
+  both report a shipped branch as unmerged (LESSON-094). Do not remove a merged
+  branch's worktree on ancestry evidence, and do not `--force` one on that false
+  signal.
+
 ### Fixed
+- `scripts/dogfood-coding-workflow.sh` no longer reports a product defect from a
+  stale binary (LESSON-097). It skipped its own `cargo build --features turso`
+  whenever a `target/debug/do-memory-cli` existed, and a binary built without that
+  feature gives one path to both storage tiers — redb then writes the very file the
+  durability check expects the SQLite sibling to be, so the run failed with
+  `durable SQLite sibling not found` while the code was correct. The build now
+  always asks for the feature set the gate tests (incremental, so free after the
+  first run), and a caller-supplied `DO_MEMORY_CLI` is probed by writing one
+  episode into a throwaway directory and asserting the sibling exists. The gate
+  is green end-to-end (25 checks, MCP handshake included) and the CLI's own
+  learning loop runs on the same build: five episodes recorded through
+  `do-memory-cli`, 15 patterns extracted, and `playbook recommend` returning a
+  96% match with per-step pattern attribution.
 
 - Replacement recommendation feedback resolves through one accepted revision
   everywhere (#1336). A replacement that lands on one backend and fails on the

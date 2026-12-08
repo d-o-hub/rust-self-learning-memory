@@ -93,6 +93,31 @@ cargo test
 git worktree remove ../worktrees/review/pr-123
 ```
 
+## Cleanup Is Mandatory on Merge, and Decided by PR State Not Ancestry
+
+**The moment a PR reads `MERGED`, remove its worktree and delete its branch in the
+same session, without waiting to be asked.** A merged PR whose worktree is still on
+disk is unfinished work: it wastes GBs and it is how the next branch gets created on
+top of stale state.
+
+```bash
+gh pr view <n> --json state,mergedAt   # MERGED is the only signal that counts
+git worktree remove ../wt-<slug>
+git branch -D <branch>
+git worktree prune
+```
+
+A squash-merged PR leaves its branch tip **not** an ancestor of `main`, so
+`git merge-base --is-ancestor` is false and `git rev-list --count main..branch`
+stays nonzero for work that is fully shipped. Both checks read as "unmerged", and
+a worktree removed on that signal either refuses (`contains modified or untracked
+files`) or, forced, discards work you believed was landed (LESSON-094). Decide from
+the PR: `gh pr view <n> --json state,mergedAt` -> `MERGED` means the worktree is
+done regardless of what the graph says. Prove the branch added nothing before
+`git worktree remove --force`: `git diff --stat origin/main...HEAD` empty (or every
+hunk present on `main` under another commit) is the evidence, and a non-empty diff
+means the branch carried real work.
+
 ## Find Orphaned Worktrees
 ```bash
 git worktree list | while read path commit branch; do

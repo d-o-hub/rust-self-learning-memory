@@ -269,9 +269,31 @@ For each actionable comment:
 |---------------|-------------|
 | Codecov: low patch % / N missing lines | Add unit tests for listed files; extract pure helpers for I/O-heavy paths |
 | Codacy: new issues | Fix lint/complexity/duplication at cited lines |
+| SonarCloud: duplicated blocks on new code | Remove the copy — see the triage below; rewording never clears it |
 | Reviewer: correctness bug | Fix code + regression test |
 | Reviewer: docs drift | Align CHANGELOG/README with behavior |
 | Stale comment on old line | Reply that it was fixed in commit SHA or is no longer applicable |
+
+#### Sonar duplication on new code (LESSON-095)
+
+SonarCloud's CPD fingerprints **normalised tokens**, not text: identifiers, string
+literals and numeric literals are already collapsed before comparison, so renaming
+variables, rewording messages or changing test data moves the percentage the wrong
+way (measured 163 → 199 duplicated lines after a "reword" attempt, 3.2% → 11.2% on
+the PR). Only removing the shared structure clears it. Check the real blocks before
+editing — `GET /api/duplications/show?key=<component>` lists each block with its
+files and line ranges, which is what tells you *which* copy to delete:
+
+- Test fixtures: hoist the shared body into one helper and have both tests call it;
+  the duplicate disappears and coverage is unchanged. Sensor
+  `test-fixture-duplication` (`scripts/check-test-fixture-duplication.sh`, in the
+  `verification` set) fails on ≥30 normalised cross-file duplicate lines, so this is
+  caught locally instead of by a red required check.
+- Production code: extract the shared arm into a function where that is honest
+  design; do **not** merge two branches that only look alike.
+
+Codecov and Sonar are different gates with different fixes: coverage lines want
+tests (see `coverage-waivers`), duplicated blocks want the copy gone.
 
 #### Waiving feedback (rare)
 

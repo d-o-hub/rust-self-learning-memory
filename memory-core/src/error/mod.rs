@@ -108,6 +108,51 @@ pub enum Error {
         /// Name of the unsupported [`crate::StorageBackend`] operation.
         operation: &'static str,
     },
+
+    /// An episode deletion reached only some of its storage tiers (issue #1328).
+    ///
+    /// Tiers that already dropped the episode are idempotent, so replaying the
+    /// deletion completes the remaining work. Retention accounting must report
+    /// this as an error instead of counting a completed delete.
+    #[error("incomplete deletion of episode {episode_id}: {failures}")]
+    PartialDeletion {
+        /// Episode whose deletion is incomplete.
+        episode_id: Uuid,
+        /// Backends that still hold the episode, each with its own error.
+        failures: DeletionFailures,
+    },
+}
+
+/// Storage tiers that still hold an episode after a partial deletion (issue #1328).
+///
+/// Each entry is a `(role, error)` pair. The role is `durable`, `cache`, or
+/// `storage` when both configured slots alias a single backend.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeletionFailures(Vec<(&'static str, String)>);
+
+impl DeletionFailures {
+    /// Build the list from `(role, error)` pairs, keeping each backend's own message.
+    #[must_use]
+    pub fn new(failures: Vec<(&'static str, String)>) -> Self {
+        Self(failures)
+    }
+
+    /// Iterate over `(role, error)` pairs.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.0.iter().map(|(role, error)| (*role, error.as_str()))
+    }
+}
+
+impl std::fmt::Display for DeletionFailures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (role, error)) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("; ")?;
+            }
+            write!(f, "{role}: {error}")?;
+        }
+        Ok(())
+    }
 }
 
 impl Error {
@@ -131,7 +176,9 @@ impl Error {
             | Error::CircuitBreakerOpen
             | Error::RateLimitExceeded(_)
             | Error::Io(_)
-            | Error::Embedding(_) => true,
+            | Error::Embedding(_)
+            // A retry finishes the tiers that already dropped the episode.
+            | Error::PartialDeletion { .. } => true,
             // Non-recoverable errors
             Error::Learning(_)
             | Error::NotFound(_)

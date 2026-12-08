@@ -116,22 +116,6 @@ impl SyncWatermarkBackend for KeysetSource {
         }
         Ok(page)
     }
-
-    async fn load_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-    ) -> Result<Option<DateTime<Utc>>> {
-        Ok(self.persisted.lock().get(destination).copied())
-    }
-
-    async fn save_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-        watermark: DateTime<Utc>,
-    ) -> Result<()> {
-        self.persisted.lock().insert(destination.clone(), watermark);
-        Ok(())
-    }
 }
 
 impl StorageBackendCapabilities for KeysetSource {}
@@ -191,6 +175,22 @@ impl StorageBackend for KeysetSource {
     }
     async fn get_embeddings_batch(&self, _: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
         unimplemented!("scripted source is read-only")
+    }
+
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<DateTime<Utc>>> {
+        Ok(self.persisted.lock().get(destination).copied())
+    }
+
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) -> Result<()> {
+        self.persisted.lock().insert(destination.clone(), watermark);
+        Ok(())
     }
 }
 

@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Incremental sync checkpoints belong to the cache that wrote them (#1331).
+  The durable watermark was a single source-side figure, so a source that had
+  already synced cache A handed A's timestamp to a newly attached, empty cache B,
+  which then skipped everything older than A's progress. `load_sync_watermark` /
+  `save_sync_watermark` now take a `SyncDestination`, and both real backends key
+  the record per destination (`sync_watermark_ms` for the pre-#1331 destination,
+  `sync_watermark_ms:dest:<hex>` per scoped id), so a replacement cache
+  bootstraps from its own baseline instead of inheriting another cache's
+  progress. `--force`/`rebuild_cache` scan from the epoch to fill an empty cache,
+  resuming only as each page completes, so an interrupted rebuild never leaves
+  the stale checkpoint of the cache it replaces.
+
+- `do-memory-cli storage sync` reconciles real distinct backends and pages the
+  whole modification stream again (#1330). An aliased redb-only configuration is
+  detected before any query and reports `status: "single_backend"` with zero
+  writes; incremental sync pages the durable source in `(modified_at,
+  episode_id)` order and advances the durable watermark only after a whole page
+  was written, so an edit to an older episode, more than 1 000 changes, tied
+  modification timestamps across a page boundary and a restart after downtime all
+  arrive; `--force` scans from the epoch, which can fill an empty cache with old
+  episodes. stdout carries exactly one `SyncResult` (`status`, `mode`,
+  `resume_from`, `watermark`, per-kind counts, `message`, `hint`) with every
+  diagnostic on stderr, and a failed required write reports
+  `status: "incomplete"` with a non-zero exit.
+
+- Episode deletion is all-or-nothing across storage tiers again (#1328).
+  `delete_episode` now deletes once per distinct backend (an aliased redb-only
+  configuration no longer reports one transient failure twice), returns a backend
+  read error instead of `NotFound` when the pre-delete probe fails, and returns
+  `Error::PartialDeletion` naming every backend that still holds the episode.
+  In-memory state is dropped only after every backend agrees, so a warm read can
+  no longer resurrect a record that one tier failed to delete; retention reports
+  the incomplete outcome in `errors` instead of counting a completed delete, and
+  replaying the delete finishes the remaining tiers.
+
 - `do-memory-cli backup` is one archive contract again (#1322, #1323). Export
   pages through the authoritative store with keyset pagination instead of a
   single 365-day/1 000-row window, so older records and stores past one page are

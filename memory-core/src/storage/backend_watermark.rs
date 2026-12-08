@@ -1,23 +1,21 @@
-//! Incremental-sync watermark capabilities for storage backends.
+//! Modification-ordered query contract for incremental storage sync.
 //!
 //! Split out of the main [`StorageBackend`](crate::storage::StorageBackend)
 //! trait to keep `backend/mod.rs` within the per-file LOC budget. These
 //! methods are only needed by the storage synchronizer, which bounds its source
-//! backend on this trait in addition to `StorageBackend`.
-//!
-//! Watermarks are scoped by [`SyncDestination`] (issue #1331). A single
-//! source-side figure is not enough: it belongs to whichever cache wrote it
-//! last, so a newly attached cache would inherit progress it never made and
-//! silently skip everything older than it. Persisting per destination keeps
-//! the restart semantics for a known cache while giving a replacement cache an
-//! independent checkpoint.
+//! backend on this trait in addition to `StorageBackend`. The durable watermark
+//! itself lives on [`StorageBackend`](crate::storage::StorageBackend::load_sync_watermark)
+//! so callers that only hold an `Arc<dyn StorageBackend>` can read and persist it
+//! (issue #1330), and it is scoped by [`SyncDestination`] (issue #1331): a single
+//! source-side figure belongs to whichever cache wrote it last, so a newly
+//! attached cache would inherit progress it never made and silently skip
+//! everything older than it.
 
-use crate::sync::SyncDestination;
 use crate::{Episode, Error, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-/// Modification-watermark queries and durable watermark persistence.
+/// Modification-watermark queries for backends used as a sync source.
 #[async_trait]
 pub trait SyncWatermarkBackend: Send + Sync {
     /// Query episodes modified at or after a watermark, using keyset pagination.
@@ -33,6 +31,11 @@ pub trait SyncWatermarkBackend: Send + Sync {
     /// returned, so rows that share a `modified_at` are neither skipped nor
     /// duplicated. `limit` is bounded by
     /// [`MAX_QUERY_LIMIT`](crate::MAX_QUERY_LIMIT).
+    ///
+    /// Durability of the resume watermark is
+    /// [`StorageBackend::load_sync_watermark`](crate::storage::StorageBackend::load_sync_watermark)
+    /// and
+    /// [`StorageBackend::save_sync_watermark`](crate::storage::StorageBackend::save_sync_watermark).
     ///
     /// # Default implementation
     ///
@@ -59,52 +62,5 @@ pub trait SyncWatermarkBackend: Send + Sync {
              query_episodes_modified_since is required for incremental sync"
                 .to_string(),
         ))
-    }
-
-    /// Load the durably persisted incremental-sync watermark of `destination`,
-    /// if any.
-    ///
-    /// The synchronizer resumes from this value across process restarts so a
-    /// lookback shorter than the downtime cannot re-base the window forward and
-    /// skip modifications. Implementations must key the record by
-    /// [`SyncDestination::metadata_key`] so that one destination's progress is
-    /// never returned for another: an empty cache attached to a source that has
-    /// already synced a different cache must find no record and bootstrap from
-    /// the caller's baseline.
-    ///
-    /// # Default implementation
-    ///
-    /// Returns `None` (no durability), which is safe: a backend without durable
-    /// metadata re-scans from the caller's baseline and the idempotent cache
-    /// write absorbs the overlap. Backends with durable metadata (Turso, redb)
-    /// override it.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if the storage operation fails.
-    async fn load_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        let _ = destination;
-        Ok(None)
-    }
-
-    /// Durably persist `destination`'s incremental-sync watermark.
-    ///
-    /// Called only after a whole page has been written to the cache. The default
-    /// is a no-op for backends without durable metadata; the in-memory watermark
-    /// still governs the current process.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if the storage operation fails.
-    async fn save_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-        watermark: chrono::DateTime<chrono::Utc>,
-    ) -> Result<()> {
-        let _ = (destination, watermark);
-        Ok(())
     }
 }

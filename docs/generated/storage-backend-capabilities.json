@@ -7,14 +7,14 @@
     "memory-core/src/storage/backend/mod.rs"
   ],
   "summary": {
-    "methods_total": 53,
+    "methods_total": 56,
     "required": 14,
-    "defaulted": 39,
+    "defaulted": 42,
     "capability_gated": 26,
-    "value_returning_with_typed_fallback": 1,
+    "value_returning_with_typed_fallback": 3,
     "genuinely_safe_default": 2,
     "fail_closed": 3,
-    "capability_declaration": 7
+    "capability_declaration": 8
   },
   "methods": [
     {
@@ -298,6 +298,16 @@
       "pending": null
     },
     {
+      "name": "load_sync_watermark",
+      "signature": "defaulted",
+      "classification": "value-returning-with-typed-fallback",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "none",
+      "justification": "`Ok(None)` is the typed \"no durable progress\" answer for the requested `SyncDestination`, which makes a caller rescan from its baseline instead of skipping changes; `supports_sync_watermarks()` says whether the basis can be durable.",
+      "pending": null
+    },
+    {
       "name": "query_episodes_by_metadata",
       "signature": "required",
       "classification": "required",
@@ -355,6 +365,16 @@
       "gate_kind": "error",
       "default_body": "capability-unavailable",
       "justification": "The default body raises Error::CapabilityUnavailable; only backends advertising supports_relationship_persistence may use it durably.",
+      "pending": null
+    },
+    {
+      "name": "save_sync_watermark",
+      "signature": "defaulted",
+      "classification": "value-returning-with-typed-fallback",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "unit",
+      "justification": "No-op for backends without durable metadata; the run reports its in-memory basis through `supports_sync_watermarks()` rather than presenting itself as resumable, and the write is keyed by the `SyncDestination` so one cache cannot advance another's checkpoint.",
       "pending": null
     },
     {
@@ -539,6 +559,16 @@
     },
     {
       "name": "supports_relationship_persistence",
+      "signature": "defaulted",
+      "classification": "capability-declaration",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "predicate-false",
+      "justification": null,
+      "pending": null
+    },
+    {
+      "name": "supports_sync_watermarks",
       "signature": "defaulted",
       "classification": "capability-declaration",
       "capability": null,

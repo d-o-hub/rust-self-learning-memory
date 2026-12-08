@@ -12,7 +12,7 @@ use do_memory_core::memory::attribution::{
 use do_memory_core::storage::circuit_breaker::{
     CircuitBreaker, CircuitBreakerConfig, CircuitState,
 };
-use do_memory_core::{Episode, Heuristic, Pattern, Result, StorageBackend};
+use do_memory_core::{Episode, Heuristic, Pattern, Result, StorageBackend, SyncDestination};
 use std::sync::Arc;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -212,6 +212,29 @@ impl StorageBackend for ResilientStorage {
         self.circuit_call(move |s| async move {
             s.query_episodes_modified_since(since, cursor, limit).await
         })
+        .await
+    }
+
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        // `circuit_call` needs a `'static` closure, so the destination travels by
+        // value rather than by reference (issue #1331).
+        let destination = destination.clone();
+        self.circuit_call(move |s| async move { s.load_sync_watermark(&destination).await })
+            .await
+    }
+
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        let destination = destination.clone();
+        self.circuit_call(
+            move |s| async move { s.save_sync_watermark(&destination, watermark).await },
+        )
         .await
     }
 

@@ -12,7 +12,7 @@
 //! reviewable.
 
 use chrono::{DateTime, Utc};
-use do_memory_core::storage::SyncWatermarkBackend;
+use do_memory_core::storage::StorageBackend;
 use do_memory_core::sync::{StorageSynchronizer, SyncDestination};
 use do_memory_core::{Episode, TaskContext, TaskType};
 use do_memory_storage_redb::RedbStorage;

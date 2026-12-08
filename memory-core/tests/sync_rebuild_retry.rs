@@ -128,22 +128,6 @@ impl SyncWatermarkBackend for ScriptedSource {
         page.truncate(limit);
         Ok(page)
     }
-
-    async fn load_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-    ) -> Result<Option<DateTime<Utc>>> {
-        Ok(self.persisted.lock().get(destination).copied())
-    }
-
-    async fn save_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-        watermark: DateTime<Utc>,
-    ) -> Result<()> {
-        self.persisted.lock().insert(destination.clone(), watermark);
-        Ok(())
-    }
 }
 
 impl StorageBackendCapabilities for ScriptedSource {}
@@ -225,6 +209,22 @@ impl StorageBackend for ScriptedSource {
 
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
         unimplemented!("scripted backend only backs episodes")
+    }
+
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<DateTime<Utc>>> {
+        Ok(self.persisted.lock().get(destination).copied())
+    }
+
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) -> Result<()> {
+        self.persisted.lock().insert(destination.clone(), watermark);
+        Ok(())
     }
 }
 

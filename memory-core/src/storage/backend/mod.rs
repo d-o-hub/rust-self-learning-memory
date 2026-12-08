@@ -21,6 +21,7 @@ use crate::memory::attribution::{
 use crate::memory::checkpoint::CheckpointMeta;
 use crate::procedural::ProceduralMemory;
 use crate::semantic::EpisodeSummary;
+use crate::sync::SyncDestination;
 use crate::{Episode, Error, Heuristic, Pattern, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -120,6 +121,67 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         Err(Error::capability_unavailable(
             "query_episodes_modified_since_paged",
         ))
+    }
+
+    /// Load the durably persisted incremental-sync watermark of `destination`,
+    /// if any.
+    ///
+    /// The watermark is the highest `(modified_at, episode_id)` key that a
+    /// synchronizer has fully written to that cache. Persisting it next to the
+    /// data lets an interrupted run resume from durable progress instead of
+    /// guessing a time window: a window shorter than the downtime re-bases
+    /// forward and silently skips modifications.
+    ///
+    /// It is scoped by [`SyncDestination`] because one source-side figure would
+    /// belong to whichever cache wrote it last: a replacement cache attached to
+    /// a source that already synced a different cache would inherit progress it
+    /// never made and skip everything older than it (issue #1331). Implementations
+    /// must key the record by [`SyncDestination::metadata_key`], so the legacy
+    /// key is never read for a scoped destination.
+    ///
+    /// The default returns `Ok(None)` — "no durable progress recorded" — which
+    /// makes a caller start from its baseline rather than skip; backends with
+    /// durable metadata (Turso, redb) override it. See
+    /// [`StorageBackendCapabilities::supports_sync_watermarks`] for the
+    /// distinction between "no watermark yet" and "cannot persist one".
+    ///
+    /// The methods live on `StorageBackend` rather than on the sync-only
+    /// [`SyncWatermarkBackend`](crate::storage::SyncWatermarkBackend) because
+    /// every caller holds an `Arc<dyn StorageBackend>`; a capability reachable
+    /// only through a stricter trait bound forced callers to re-implement
+    /// incremental sync with `query_episodes_since` (issue #1330).
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the storage operation fails.
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        let _ = destination;
+        Ok(None)
+    }
+
+    /// Durably persist `destination`'s incremental-sync watermark.
+    ///
+    /// Called only after a whole page has been written to the cache, so a failed
+    /// page leaves the previous watermark intact and is retried by the next run.
+    /// The watermark is inclusive: the next run re-reads the boundary instant and
+    /// deduplicates it with the idempotent cache write.
+    ///
+    /// The default is a no-op for backends without durable metadata; the caller's
+    /// in-memory watermark still governs the current process.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the storage operation fails.
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        let _ = (destination, watermark);
+        Ok(())
     }
 
     /// Query episodes matching a metadata key-value pair (default limit: 100, max: 1000).

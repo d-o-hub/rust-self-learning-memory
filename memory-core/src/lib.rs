@@ -301,7 +301,7 @@ pub use embeddings::{
     EphemeralEmbeddingStorage, SelectedEmbeddingStorage,
 };
 pub use episode::{CapacityManager, Episode, EvictionPolicy, ExecutionStep, PatternId};
-pub use error::{CacheError, Error, RelationshipError, Result};
+pub use error::{CacheError, DeletionFailures, Error, RelationshipError, Result};
 pub use extraction::PatternExtractor;
 pub use indexing::{
     BenchmarkResult, IndexMetrics, IndexableMemory, QueryPerformance,

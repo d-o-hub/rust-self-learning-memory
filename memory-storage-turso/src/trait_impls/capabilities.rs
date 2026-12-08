@@ -50,6 +50,10 @@ impl StorageBackendCapabilities for TursoStorage {
     fn supports_checkpoints_query(&self) -> bool {
         true
     }
+
+    fn supports_sync_watermarks(&self) -> bool {
+        true
+    }
 }
 
 /// Circuit-breaker wrapper: advertises exactly what it routes.
@@ -78,6 +82,10 @@ impl StorageBackendCapabilities for ResilientStorage {
     fn supports_checkpoints_query(&self) -> bool {
         self.storage.supports_checkpoints_query()
     }
+
+    fn supports_sync_watermarks(&self) -> bool {
+        self.storage.supports_sync_watermarks()
+    }
 }
 
 /// Adaptive-cache wrapper: advertises exactly what it routes.
@@ -105,5 +113,9 @@ impl StorageBackendCapabilities for CachedTursoStorage {
 
     fn supports_checkpoints_query(&self) -> bool {
         self.storage.supports_checkpoints_query()
+    }
+
+    fn supports_sync_watermarks(&self) -> bool {
+        self.storage.supports_sync_watermarks()
     }
 }

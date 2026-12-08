@@ -251,6 +251,34 @@ impl StorageBackend for RedbStorage {
         self.query_episodes_modified_since(since, cursor, limit)
             .await
     }
+
+    async fn load_sync_watermark(
+        &self,
+        destination: &do_memory_core::SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        // One metadata key per destination cache (issue #1331): a replacement
+        // redb file must not inherit the progress of the file it replaces.
+        let Some(raw) = self.get_metadata(&destination.metadata_key()).await? else {
+            return Ok(None);
+        };
+
+        let ms: i64 = raw.parse().map_err(|e| {
+            do_memory_core::Error::Storage(format!("Invalid persisted sync watermark {raw}: {e}"))
+        })?;
+        Ok(chrono::DateTime::from_timestamp_millis(ms))
+    }
+
+    async fn save_sync_watermark(
+        &self,
+        destination: &do_memory_core::SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        self.store_metadata(
+            &destination.metadata_key(),
+            &watermark.timestamp_millis().to_string(),
+        )
+        .await
+    }
 }
 
 /// Capability matrix for the redb cache backend (ADR-081): the trait impl is
@@ -285,6 +313,10 @@ impl StorageBackendCapabilities for RedbStorage {
     fn supports_episode_cleanup(&self) -> bool {
         true
     }
+
+    fn supports_sync_watermarks(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait]
@@ -297,33 +329,5 @@ impl SyncWatermarkBackend for RedbStorage {
     ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
         self.query_episodes_modified_since(since, cursor, limit)
             .await
-    }
-
-    async fn load_sync_watermark(
-        &self,
-        destination: &do_memory_core::SyncDestination,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        // One metadata key per destination cache (issue #1331): a replacement
-        // redb file must not inherit the progress of the file it replaces.
-        let Some(raw) = self.get_metadata(&destination.metadata_key()).await? else {
-            return Ok(None);
-        };
-
-        let ms: i64 = raw.parse().map_err(|e| {
-            do_memory_core::Error::Storage(format!("Invalid persisted sync watermark {raw}: {e}"))
-        })?;
-        Ok(chrono::DateTime::from_timestamp_millis(ms))
-    }
-
-    async fn save_sync_watermark(
-        &self,
-        destination: &do_memory_core::SyncDestination,
-        watermark: chrono::DateTime<chrono::Utc>,
-    ) -> Result<()> {
-        self.store_metadata(
-            &destination.metadata_key(),
-            &watermark.timestamp_millis().to_string(),
-        )
-        .await
     }
 }

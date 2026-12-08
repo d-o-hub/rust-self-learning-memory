@@ -297,6 +297,41 @@ impl StorageBackend for super::TursoStorage {
     ) -> Result<Vec<(do_memory_core::Episode, chrono::DateTime<chrono::Utc>)>> {
         super::TursoStorage::query_episodes_modified_since(self, since, cursor, limit).await
     }
+
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        use crate::storage::metadata::get_metadata;
+
+        // One key per destination cache, so an empty cache never inherits
+        // another cache's progress (issue #1331).
+        let key = destination.metadata_key();
+        let raw = self
+            .with_connection(async |conn| get_metadata(conn, &key).await)
+            .await?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+
+        let ms: i64 = raw
+            .parse()
+            .map_err(|e| Error::Storage(format!("Invalid persisted sync watermark {raw}: {e}")))?;
+        Ok(chrono::DateTime::from_timestamp_millis(ms))
+    }
+
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        use crate::storage::metadata::store_metadata;
+
+        let key = destination.metadata_key();
+        let stored = watermark.timestamp_millis().to_string();
+        self.with_connection(async |conn| store_metadata(conn, &key, &stored).await)
+            .await
+    }
 }
 
 /// Implement the MonitoringStorageBackend trait for TursoStorage
@@ -368,40 +403,5 @@ impl SyncWatermarkBackend for super::TursoStorage {
         limit: Option<usize>,
     ) -> Result<Vec<(do_memory_core::Episode, chrono::DateTime<chrono::Utc>)>> {
         super::TursoStorage::query_episodes_modified_since(self, since, cursor, limit).await
-    }
-
-    async fn load_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        use crate::storage::metadata::get_metadata;
-
-        // One key per destination cache, so an empty cache never inherits
-        // another cache's progress (issue #1331).
-        let key = destination.metadata_key();
-        let raw = self
-            .with_connection(async |conn| get_metadata(conn, &key).await)
-            .await?;
-        let Some(raw) = raw else {
-            return Ok(None);
-        };
-
-        let ms: i64 = raw
-            .parse()
-            .map_err(|e| Error::Storage(format!("Invalid persisted sync watermark {raw}: {e}")))?;
-        Ok(chrono::DateTime::from_timestamp_millis(ms))
-    }
-
-    async fn save_sync_watermark(
-        &self,
-        destination: &SyncDestination,
-        watermark: chrono::DateTime<chrono::Utc>,
-    ) -> Result<()> {
-        use crate::storage::metadata::store_metadata;
-
-        let key = destination.metadata_key();
-        let stored = watermark.timestamp_millis().to_string();
-        self.with_connection(async |conn| store_metadata(conn, &key, &stored).await)
-            .await
     }
 }

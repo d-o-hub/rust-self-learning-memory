@@ -47,6 +47,18 @@ pub trait StorageBackendCapabilities: Send + Sync {
         false
     }
 
+    /// Whether the backend durably persists the incremental-sync watermark
+    /// through [`load_sync_watermark`](super::StorageBackend::load_sync_watermark)
+    /// and [`save_sync_watermark`](super::StorageBackend::save_sync_watermark).
+    ///
+    /// When `false`, both methods are the benign defaults (`Ok(None)` / no-op),
+    /// so an incremental sync cannot resume across processes and must rescan the
+    /// selected source from the beginning. Callers report that basis instead of
+    /// presenting a re-scan as a bounded incremental run.
+    fn supports_sync_watermarks(&self) -> bool {
+        false
+    }
+
     /// Whether expired episodes can be durably cleaned up (WG-075).
     ///
     /// When `false`, `cleanup_episodes` / `count_cleanup_candidates` return

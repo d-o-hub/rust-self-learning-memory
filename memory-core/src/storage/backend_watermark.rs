@@ -1,15 +1,17 @@
-//! Incremental-sync watermark capabilities for storage backends.
+//! Modification-ordered query contract for incremental storage sync.
 //!
 //! Split out of the main [`StorageBackend`](crate::storage::StorageBackend)
-//! trait to keep `backend/mod.rs` within the per-file LOC budget. These
-//! methods are only needed by the storage synchronizer, which bounds its source
-//! backend on this trait in addition to `StorageBackend`.
+//! trait to keep `backend/mod.rs` within the per-file LOC budget. The durable
+//! watermark itself lives on
+//! [`StorageBackend`](crate::storage::StorageBackend::load_sync_watermark) so
+//! callers that only hold an `Arc<dyn StorageBackend>` can read and persist it
+//! (issue #1330).
 
 use crate::{Episode, Error, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-/// Modification-watermark queries and durable watermark persistence.
+/// Modification-watermark queries for backends used as a sync source.
 #[async_trait]
 pub trait SyncWatermarkBackend: Send + Sync {
     /// Query episodes modified at or after a watermark, using keyset pagination.
@@ -25,6 +27,11 @@ pub trait SyncWatermarkBackend: Send + Sync {
     /// returned, so rows that share a `modified_at` are neither skipped nor
     /// duplicated. `limit` is bounded by
     /// [`MAX_QUERY_LIMIT`](crate::MAX_QUERY_LIMIT).
+    ///
+    /// Durability of the resume watermark is
+    /// [`StorageBackend::load_sync_watermark`](crate::storage::StorageBackend::load_sync_watermark)
+    /// and
+    /// [`StorageBackend::save_sync_watermark`](crate::storage::StorageBackend::save_sync_watermark).
     ///
     /// # Default implementation
     ///
@@ -51,33 +58,5 @@ pub trait SyncWatermarkBackend: Send + Sync {
              query_episodes_modified_since is required for incremental sync"
                 .to_string(),
         ))
-    }
-
-    /// Load the durably persisted incremental-sync watermark, if any.
-    ///
-    /// The synchronizer resumes from this value across process restarts so a
-    /// lookback shorter than the downtime cannot re-base the window forward and
-    /// skip modifications. The default returns `None` (no durability); backends
-    /// with durable metadata (Turso, redb) override it.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if the storage operation fails.
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        Ok(None)
-    }
-
-    /// Durably persist the incremental-sync watermark.
-    ///
-    /// Called only after a whole page has been written to the cache. The default
-    /// is a no-op for backends without durable metadata; the in-memory watermark
-    /// still governs the current process.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if the storage operation fails.
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
-        let _ = watermark;
-        Ok(())
     }
 }

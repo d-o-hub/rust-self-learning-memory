@@ -5,7 +5,7 @@
 //! in-process tracker plus capability-gated durable history — the Wilson
 //! lower-bound success rate — so the index is idempotent (rebuildable),
 //! replacement-safe (one accepted contribution per session, chosen by the shared
-//! [`revision`](self::revision) rule rather than by merge order), and
+//! [`revision`](super::revision) rule rather than by merge order), and
 //! rollback-safe (drop-and-rebuild, no destructive journal). After a cold
 //! restart the index is a pure function of durable history.
 //!

@@ -25,7 +25,7 @@ use do_memory_core::memory::attribution::{
 };
 use do_memory_core::storage::{StorageBackend, StorageBackendCapabilities};
 use do_memory_core::{
-    ComplexityLevel, Episode, Heuristic, MemoryConfig, Pattern, Result, SelfLearningMemory,
+    ComplexityLevel, Episode, Error, Heuristic, MemoryConfig, Pattern, Result, SelfLearningMemory,
     TaskContext, TaskOutcome,
 };
 use std::collections::HashMap;
@@ -142,34 +142,35 @@ impl StorageBackend for RevisionBackend {
         Ok(self.feedback.lock().unwrap().values().cloned().collect())
     }
 
-    // --- required trait surface (no-op for this test) ---
+    // --- required trait surface: unscripted, so answer `CapabilityUnavailable`
+    // (ADR-081) rather than a silent no-op that would look like a stored row. ---
     async fn store_episode(&self, _episode: &Episode) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("store_episode"))
     }
     async fn get_episode(&self, _id: Uuid) -> Result<Option<Episode>> {
-        Ok(None)
+        Err(Error::capability_unavailable("get_episode"))
     }
     async fn delete_episode(&self, _id: Uuid) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("delete_episode"))
     }
     async fn store_pattern(&self, _pattern: &Pattern) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("store_pattern"))
     }
     async fn get_pattern(&self, _id: PatternId) -> Result<Option<Pattern>> {
-        Ok(None)
+        Err(Error::capability_unavailable("get_pattern"))
     }
     async fn store_heuristic(&self, _heuristic: &Heuristic) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("store_heuristic"))
     }
     async fn get_heuristic(&self, _id: Uuid) -> Result<Option<Heuristic>> {
-        Ok(None)
+        Err(Error::capability_unavailable("get_heuristic"))
     }
     async fn query_episodes_since(
         &self,
         _since: chrono::DateTime<Utc>,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        Ok(vec![])
+        Err(Error::capability_unavailable("query_episodes_since"))
     }
     async fn query_episodes_by_metadata(
         &self,
@@ -177,22 +178,22 @@ impl StorageBackend for RevisionBackend {
         _value: &str,
         _limit: Option<usize>,
     ) -> Result<Vec<Episode>> {
-        Ok(vec![])
+        Err(Error::capability_unavailable("query_episodes_by_metadata"))
     }
     async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("store_embedding"))
     }
     async fn get_embedding(&self, _id: &str) -> Result<Option<Vec<f32>>> {
-        Ok(None)
+        Err(Error::capability_unavailable("get_embedding"))
     }
     async fn delete_embedding(&self, _id: &str) -> Result<bool> {
-        Ok(true)
+        Err(Error::capability_unavailable("delete_embedding"))
     }
     async fn store_embeddings_batch(&self, _embeddings: Vec<(String, Vec<f32>)>) -> Result<()> {
-        Ok(())
+        Err(Error::capability_unavailable("store_embeddings_batch"))
     }
     async fn get_embeddings_batch(&self, _ids: &[String]) -> Result<Vec<Option<Vec<f32>>>> {
-        Ok(vec![])
+        Err(Error::capability_unavailable("get_embeddings_batch"))
     }
 }
 

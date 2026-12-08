@@ -17,6 +17,7 @@ fn create_test_session() -> RecommendationSession {
 
 fn create_test_feedback(session_id: Uuid) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["p1".to_string()],
         consulted_episode_ids: vec![],
@@ -76,6 +77,7 @@ async fn test_feedback_rejects_non_recommended_pattern_id() {
     tracker.record_session(session).await;
 
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["p1".to_string(), "NOT_RECOMMENDED".to_string()],
         consulted_episode_ids: vec![],
@@ -100,6 +102,7 @@ async fn test_feedback_replacement_is_idempotent() {
     tracker.record_session(session).await;
 
     let fb1 = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["p1".to_string()],
         consulted_episode_ids: vec![],
@@ -112,6 +115,7 @@ async fn test_feedback_replacement_is_idempotent() {
     tracker.record_feedback(fb1).await.unwrap();
 
     let fb2 = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["p2".to_string()],
         consulted_episode_ids: vec![],
@@ -246,4 +250,28 @@ async fn test_clear() {
 
     let stats = tracker.get_stats().await;
     assert_eq!(stats.total_sessions, 0);
+}
+
+/// Issue #1336: hydration may refresh the cache with a newer durable row, but
+/// it must never replace the accepted contribution with a stale one.
+#[tokio::test]
+async fn test_hydrate_feedback_never_downgrades_the_tracker() {
+    // Arrange: the tracker holds the accepted replacement at revision 2.
+    let tracker = RecommendationTracker::new();
+    let session_id = Uuid::new_v4();
+    let mut accepted = create_test_feedback(session_id);
+    accepted.revision = 2;
+    tracker.hydrate_feedback(accepted.clone()).await;
+
+    // Act: a stale durable row (revision 1) is offered.
+    let mut stale = create_test_feedback(session_id);
+    stale.revision = 1;
+    tracker.hydrate_feedback(stale).await;
+
+    // Assert
+    assert_eq!(
+        tracker.get_feedback(session_id).await,
+        Some(accepted),
+        "a stale row must not replace the accepted contribution"
+    );
 }

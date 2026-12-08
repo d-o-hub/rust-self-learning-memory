@@ -117,6 +117,7 @@ async fn test_full_attribution_flow() {
 
     // 3. Record feedback after task completion
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec![pattern_id],
         consulted_episode_ids: vec![],
@@ -180,6 +181,7 @@ async fn test_recommendation_persistence_with_storage() {
     memory.record_recommendation_session(session).await;
 
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["persist-pattern".to_string()],
         consulted_episode_ids: vec![],
@@ -264,6 +266,7 @@ async fn feedback_accepted_after_cold_restart_turso_only() {
     );
 
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["cold-turso-pattern".to_string()],
         consulted_episode_ids: vec![],
@@ -343,6 +346,7 @@ async fn feedback_accepted_after_cold_restart_redb_only() {
     );
 
     let feedback = RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["cold-redb-pattern".to_string()],
         consulted_episode_ids: vec![],

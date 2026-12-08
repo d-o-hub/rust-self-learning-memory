@@ -211,6 +211,34 @@ Unchanged from ADR-080 §5. This ADR closes capture correctness only. The projec
 not describe the learning loop as closed until a further ADR defines idempotent durable
 ranking updates.
 
+> Implemented under [ADR-082](ADR-082-Feedback-Ranking-Adaptation.md).
+
+### 9. Replacement feedback carries one accepted revision (issue #1336)
+
+A replacement write is not atomic across backends: one store can accept the new
+feedback while the other keeps the old row (`PartiallyPersisted`). "Latest wins" was
+therefore decided by *read order*, which made the two readers disagree — the direct
+lookup returned the first backend that answered, while the cold ranking rebuild
+overwrote earlier rows with later ones (so a stale redb row beat a newer Turso row).
+
+The contract is now carried by the data, not by read order:
+
+- `RecommendationFeedback::revision` is a per-session monotonic counter. The memory
+  layer stamps it **once**, before the record reaches the in-process tracker or any
+  backend, so every store holds either that exact record or an older one.
+- Readers (`get_recommendation_feedback`, the cold ranking rebuild, hydration) use one
+  shared rule: **higher revision wins**; an equal revision is the same accepted
+  contribution, and legacy rows (`revision = 0`, no ordering metadata) break the tie by
+  source authority — in-process tracker, then Turso, then redb — which is the
+  precedence the direct lookup already had.
+- Replaying the accepted contribution (repair) keeps its revision, so
+  `repair_recommendation_feedback` can rewrite the store that missed it without
+  minting a new revision, double-counting the session, or reverting to the replaced
+  value.
+- Legacy redb rows are decoded through the pre-change postcard shape
+  (`LegacyRecommendationFeedback`) and read as revision `0`; the new field is a plain
+  scalar, so no internally-tagged enum reaches postcard (see §7).
+
 ---
 
 ## Consequences

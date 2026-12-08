@@ -78,6 +78,7 @@ fn create_test_recommendation_session(episode_id: Uuid) -> RecommendationSession
 
 fn create_test_feedback(session_id: Uuid) -> RecommendationFeedback {
     RecommendationFeedback {
+        revision: 0,
         session_id,
         applied_pattern_ids: vec!["pattern-1".to_string()],
         consulted_episode_ids: vec![Uuid::new_v4()],
@@ -513,6 +514,7 @@ mod recommendations_tests {
 
         // Create feedback with partial adoption
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["p1".to_string(), "p2".to_string()], // Applied 2 of 3
             consulted_episode_ids: vec![],
@@ -569,6 +571,7 @@ mod recommendations_tests {
 
         // PartialSuccess outcome should still count as successful application
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["p1".to_string()],
             consulted_episode_ids: vec![],
@@ -617,6 +620,7 @@ mod recommendations_tests {
 
         // Failure outcome should not count as successful application
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["p1".to_string()],
             consulted_episode_ids: vec![],
@@ -666,6 +670,7 @@ mod recommendations_tests {
                 .expect("store session");
 
             let feedback = RecommendationFeedback {
+                revision: 0,
                 session_id: session.session_id,
                 applied_pattern_ids: vec![format!("p{}", i)],
                 consulted_episode_ids: vec![],
@@ -759,6 +764,7 @@ mod recommendations_tests {
             .expect("store session");
 
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["original".to_string()],
             consulted_episode_ids: vec![],
@@ -775,6 +781,7 @@ mod recommendations_tests {
 
         // Update feedback
         let updated_feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["updated".to_string()],
             consulted_episode_ids: vec![],
@@ -1421,6 +1428,7 @@ mod integration_tests {
 
         // Create feedback
         let feedback = RecommendationFeedback {
+            revision: 0,
             session_id: session.session_id,
             applied_pattern_ids: vec!["pattern-a".to_string()],
             consulted_episode_ids: vec![episode.episode_id],

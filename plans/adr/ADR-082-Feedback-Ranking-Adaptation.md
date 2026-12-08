@@ -86,13 +86,20 @@ delegating) advertise `true` and return a full scan of their `recommendation_ses
 
 ### 3. Latest-feedback-per-session wins (replacement semantics)
 
-Feedback is reduced to the LATEST per `session_id` (map overwrite). The in-process
-tracker is merged LAST and is therefore authoritative: it is updated before
-persistence, so it is never older than a durable row for the same session. This
-preserves "latest wins" even when persisting the newest record fails and a stale
-durable row remains — the stale row otherwise shadows the fresh in-process
-feedback (regression-proofed by
-`ranking_adaptation_e2e::stale_durable_feedback_does_not_shadow_tracker_replacement`).
+Feedback is reduced to one accepted contribution per `session_id`, chosen by the
+shared replacement rule of issue #1336 (ADR-081 §9) rather than by merge order:
+the higher `RecommendationFeedback::revision` wins, and an equal revision is the
+same accepted contribution — with source authority (tracker, then Turso, then
+redb) breaking ties for legacy rows that carry no revision. The memory layer
+stamps the revision once, before the record reaches the tracker or any backend,
+so the ordering is a property of the data and survives restarts.
+
+This is what keeps the derived index and the direct feedback lookup in agreement
+after a partially persisted replacement, in both failure directions, and it also
+preserves the earlier "latest wins" guarantee when the newest record reaches only
+the in-process tracker (regression-proofed by
+`ranking_adaptation_e2e::stale_durable_feedback_does_not_shadow_tracker_replacement`
+and `attribution_feedback_revision::*`).
 
 ### 4. Recommend-path re-rank: overfetch → boost → truncate
 
@@ -111,10 +118,10 @@ index immediately after persistence, so the next recommendation reflects the new
 evidence. Session recording alone does not refresh (sessions carry no success
 evidence). The index is lazily loaded on first recommend (`ensure_ranking_index_loaded`)
 and rebuilt from every capable backend's durable history plus the in-process
-tracker. Merge order is durable-first, tracker-last, so the tracker (authoritative)
-overwrites any disagreeing durable row. After a cold restart the tracker is empty
-and the index is a pure function of capability-gated durable history; live it is a
-function of (in-process ∪ durable).
+tracker. Candidates are reconciled by §3's rule (highest revision, then source
+authority), never by the order the stores are scanned. After a cold restart the
+tracker is empty and the index is a pure function of capability-gated durable
+history; live it is a function of (in-process ∪ durable).
 
 ### 6. Scope
 

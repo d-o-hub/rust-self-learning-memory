@@ -136,45 +136,27 @@ impl SelfLearningMemory {
         None
     }
 
+    /// Resolve a session's feedback from the configured backends (issue #1336).
+    ///
+    /// Both configured backends are consulted and their rows are reconciled by
+    /// the shared replacement rule (highest [`RecommendationFeedback::revision`],
+    /// then source authority: Turso before redb). A `PartiallyPersisted`
+    /// replacement therefore reads back as the one accepted contribution, the
+    /// same one the cold ranking rebuild credits — instead of "whichever backend
+    /// answered first".
+    ///
+    /// The accepted record is hydrated into the in-process tracker so later
+    /// lookups are served locally. Backend read failures are logged and
+    /// contribute nothing.
     pub(crate) async fn fetch_feedback_from_storage(
         &self,
         session_id: uuid::Uuid,
     ) -> Option<RecommendationFeedback> {
-        if let Some(storage) = &self.turso_storage {
-            match storage.get_recommendation_feedback(session_id).await {
-                Ok(Some(feedback)) => {
-                    self.recommendation_tracker
-                        .hydrate_feedback(feedback.clone())
-                        .await;
-                    return Some(feedback);
-                }
-                Ok(None) => {}
-                Err(err) => warn!(
-                    session_id = %session_id,
-                    error = %err,
-                    "Failed to load recommendation feedback from durable storage"
-                ),
-            }
-        }
-
-        if let Some(cache) = &self.cache_storage {
-            match cache.get_recommendation_feedback(session_id).await {
-                Ok(Some(feedback)) => {
-                    self.recommendation_tracker
-                        .hydrate_feedback(feedback.clone())
-                        .await;
-                    return Some(feedback);
-                }
-                Ok(None) => {}
-                Err(err) => warn!(
-                    session_id = %session_id,
-                    error = %err,
-                    "Failed to load recommendation feedback from cache storage"
-                ),
-            }
-        }
-
-        None
+        let accepted = self.resolve_accepted_feedback(session_id).await?;
+        self.recommendation_tracker
+            .hydrate_feedback(accepted.clone())
+            .await;
+        Some(accepted)
     }
 
     pub(crate) async fn fetch_recommendation_stats_from_storage(
@@ -301,6 +283,13 @@ impl SelfLearningMemory {
     /// logged but never leak into the receipt; the receipt distinguishes
     /// durable, partial, memory-only, and failed persistence using the stable
     /// backend IDs `turso` and `redb`.
+    ///
+    /// The record is written verbatim, including its
+    /// [`revision`](RecommendationFeedback::revision): callers stamp the
+    /// accepted revision once (see
+    /// [`assign_feedback_revision`](Self::assign_feedback_revision)) and hand
+    /// the same value to both backends, which is what lets every reader
+    /// reconcile a partial write (issue #1336).
     pub(crate) async fn persist_feedback_checked(
         &self,
         feedback: &RecommendationFeedback,

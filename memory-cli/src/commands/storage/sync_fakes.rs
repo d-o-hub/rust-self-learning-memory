@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::episode::PatternId;
 use do_memory_core::semantic::EpisodeSummary;
+use do_memory_core::sync::SyncDestination;
 use do_memory_core::{
     Episode, Error, Heuristic, Pattern, Result, StorageBackend, StorageBackendCapabilities,
     TaskContext, TaskType,
@@ -41,7 +42,8 @@ pub(super) struct FakeBackend {
     pub(super) patterns: Mutex<HashMap<PatternId, Pattern>>,
     pub(super) heuristics: Mutex<HashMap<Uuid, Heuristic>>,
     pub(super) summaries: Mutex<HashMap<Uuid, EpisodeSummary>>,
-    watermark: Mutex<Option<DateTime<Utc>>>,
+    /// Durable checkpoint per destination cache (issue #1331).
+    watermarks: Mutex<HashMap<SyncDestination, DateTime<Utc>>>,
     durable_watermarks: bool,
     summaries_supported: bool,
     always_fail_batch: bool,
@@ -58,7 +60,7 @@ impl FakeBackend {
             patterns: Mutex::new(HashMap::new()),
             heuristics: Mutex::new(HashMap::new()),
             summaries: Mutex::new(HashMap::new()),
-            watermark: Mutex::new(None),
+            watermarks: Mutex::new(HashMap::new()),
             durable_watermarks: true,
             summaries_supported: true,
             always_fail_batch: false,
@@ -90,11 +92,26 @@ impl FakeBackend {
     }
 
     pub(super) fn seed_watermark(&self, watermark: DateTime<Utc>) {
-        *self.watermark.lock().unwrap() = Some(watermark);
+        self.seed_watermark_for(&SyncDestination::legacy(), watermark);
+    }
+
+    pub(super) fn seed_watermark_for(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) {
+        self.watermarks
+            .lock()
+            .unwrap()
+            .insert(destination.clone(), watermark);
     }
 
     pub(super) fn watermark(&self) -> Option<DateTime<Utc>> {
-        *self.watermark.lock().unwrap()
+        self.watermark_for(&SyncDestination::legacy())
+    }
+
+    pub(super) fn watermark_for(&self, destination: &SyncDestination) -> Option<DateTime<Utc>> {
+        self.watermarks.lock().unwrap().get(destination).copied()
     }
 
     pub(super) fn fail_writes_for(&self, id: Uuid) {
@@ -270,15 +287,25 @@ impl StorageBackend for FakeBackend {
         Ok(page)
     }
 
-    async fn load_sync_watermark(&self) -> Result<Option<DateTime<Utc>>> {
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<DateTime<Utc>>> {
         if !self.durable_watermarks {
             return Ok(None);
         }
-        Ok(self.watermark())
+        Ok(self.watermarks.lock().unwrap().get(destination).copied())
     }
 
-    async fn save_sync_watermark(&self, watermark: DateTime<Utc>) -> Result<()> {
-        self.seed_watermark(watermark);
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: DateTime<Utc>,
+    ) -> Result<()> {
+        self.watermarks
+            .lock()
+            .unwrap()
+            .insert(destination.clone(), watermark);
         Ok(())
     }
 

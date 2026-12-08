@@ -1,11 +1,16 @@
 //! Modification-ordered query contract for incremental storage sync.
 //!
 //! Split out of the main [`StorageBackend`](crate::storage::StorageBackend)
-//! trait to keep `backend/mod.rs` within the per-file LOC budget. The durable
-//! watermark itself lives on
-//! [`StorageBackend`](crate::storage::StorageBackend::load_sync_watermark) so
-//! callers that only hold an `Arc<dyn StorageBackend>` can read and persist it
-//! (issue #1330).
+//! trait to keep `backend/mod.rs` within the per-file LOC budget. These
+//! methods are only needed by the storage synchronizer, which bounds its source
+//! backend on this trait in addition to `StorageBackend`. The durable watermark
+//! itself lives on [`StorageBackend`](crate::storage::StorageBackend::load_sync_watermark)
+//! so callers that only hold an `Arc<dyn StorageBackend>` can read and persist it
+//! (issue #1330), and it is scoped by [`SyncDestination`](crate::sync::SyncDestination)
+//! (issue #1331): a single
+//! source-side figure belongs to whichever cache wrote it last, so a newly
+//! attached cache would inherit progress it never made and silently skip
+//! everything older than it.
 
 use crate::{Episode, Error, Result};
 use async_trait::async_trait;

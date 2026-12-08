@@ -21,6 +21,7 @@ use crate::memory::attribution::{
 use crate::memory::checkpoint::CheckpointMeta;
 use crate::procedural::ProceduralMemory;
 use crate::semantic::EpisodeSummary;
+use crate::sync::SyncDestination;
 use crate::{Episode, Error, Heuristic, Pattern, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -122,16 +123,24 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
-    /// Load the durably persisted incremental-sync watermark, if any.
+    /// Load the durably persisted incremental-sync watermark of `destination`,
+    /// if any.
     ///
     /// The watermark is the highest `(modified_at, episode_id)` key that a
-    /// synchronizer has fully written to a cache. Persisting it next to the data
-    /// lets an interrupted run resume from durable progress instead of guessing
-    /// a time window: a window shorter than the downtime re-bases forward and
-    /// silently skips modifications.
+    /// synchronizer has fully written to that cache. Persisting it next to the
+    /// data lets an interrupted run resume from durable progress instead of
+    /// guessing a time window: a window shorter than the downtime re-bases
+    /// forward and silently skips modifications.
+    ///
+    /// It is scoped by [`SyncDestination`] because one source-side figure would
+    /// belong to whichever cache wrote it last: a replacement cache attached to
+    /// a source that already synced a different cache would inherit progress it
+    /// never made and skip everything older than it (issue #1331). Implementations
+    /// must key the record by [`SyncDestination::metadata_key`], so the legacy
+    /// key is never read for a scoped destination.
     ///
     /// The default returns `Ok(None)` — "no durable progress recorded" — which
-    /// makes a caller start from the beginning rather than skip; backends with
+    /// makes a caller start from its baseline rather than skip; backends with
     /// durable metadata (Turso, redb) override it. See
     /// [`StorageBackendCapabilities::supports_sync_watermarks`] for the
     /// distinction between "no watermark yet" and "cannot persist one".
@@ -145,11 +154,15 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// # Errors
     ///
     /// Returns error if the storage operation fails.
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    async fn load_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        let _ = destination;
         Ok(None)
     }
 
-    /// Durably persist the incremental-sync watermark.
+    /// Durably persist `destination`'s incremental-sync watermark.
     ///
     /// Called only after a whole page has been written to the cache, so a failed
     /// page leaves the previous watermark intact and is retried by the next run.
@@ -162,8 +175,12 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// # Errors
     ///
     /// Returns error if the storage operation fails.
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
-        let _ = watermark;
+    async fn save_sync_watermark(
+        &self,
+        destination: &SyncDestination,
+        watermark: chrono::DateTime<chrono::Utc>,
+    ) -> Result<()> {
+        let _ = (destination, watermark);
         Ok(())
     }
 

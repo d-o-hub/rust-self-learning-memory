@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revision, so `repair_recommendation_feedback` repairs the store that missed the
   write without double-counting the session or reverting to the replaced value,
   and pre-change postcard rows still decode.
+- Incremental sync checkpoints belong to the cache that wrote them (#1331).
+  The durable watermark was a single source-side figure, so a source that had
+  already synced cache A handed A's timestamp to a newly attached, empty cache B,
+  which then skipped everything older than A's progress. `load_sync_watermark` /
+  `save_sync_watermark` now take a `SyncDestination`, and both real backends key
+  the record per destination (`sync_watermark_ms` for the pre-#1331 destination,
+  `sync_watermark_ms:dest:<hex>` per scoped id), so a replacement cache
+  bootstraps from its own baseline instead of inheriting another cache's
+  progress. `--force`/`rebuild_cache` scan from the epoch to fill an empty cache,
+  resuming only as each page completes, so an interrupted rebuild never leaves
+  the stale checkpoint of the cache it replaces.
 
 - `do-memory-cli storage sync` reconciles real distinct backends and pages the
   whole modification stream again (#1330). An aliased redb-only configuration is

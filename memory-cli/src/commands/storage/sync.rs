@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use do_memory_core::{Episode, Error, MAX_QUERY_LIMIT, StorageBackend};
+use do_memory_core::{Episode, Error, MAX_QUERY_LIMIT, StorageBackend, SyncDestination};
 use uuid::Uuid;
 
 use super::sync_result::{SyncMode, SyncStatus};
@@ -70,7 +70,7 @@ impl ResumePoint {
 }
 
 /// What one run was asked to do.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct SyncOptions {
     /// `--force`: scan every episode instead of resuming.
     pub full: bool,
@@ -78,6 +78,8 @@ pub(super) struct SyncOptions {
     pub dry_run: bool,
     /// Episodes per keyset page, clamped to `1..=`[`MAX_QUERY_LIMIT`].
     pub page_size: usize,
+    /// Cache whose checkpoint this run reads and advances (issue #1331).
+    pub destination: SyncDestination,
 }
 
 impl SyncOptions {
@@ -86,7 +88,14 @@ impl SyncOptions {
             full,
             dry_run,
             page_size: SYNC_PAGE_SIZE,
+            destination: SyncDestination::legacy(),
         }
+    }
+
+    /// Scope the checkpoint to `destination` (issue #1331).
+    pub(super) fn with_destination(mut self, destination: SyncDestination) -> Self {
+        self.destination = destination;
+        self
     }
 
     /// Use a smaller page bound. Test-only helper: it exists so a page boundary
@@ -184,7 +193,7 @@ pub(super) async fn run_sync(
     let resume = if options.full {
         ResumePoint::Epoch
     } else {
-        match source.load_sync_watermark().await {
+        match source.load_sync_watermark(&options.destination).await {
             Ok(Some(watermark)) => ResumePoint::Watermark(watermark),
             Ok(None) => ResumePoint::Epoch,
             Err(e) => {
@@ -288,7 +297,10 @@ pub(super) async fn run_sync(
         // restart resumes here instead of re-basing a time window.
         report.watermark = Some(next.0);
         report.pages_scanned += 1;
-        if let Err(e) = source.save_sync_watermark(next.0).await {
+        if let Err(e) = source
+            .save_sync_watermark(&options.destination, next.0)
+            .await
+        {
             report.fail(format!(
                 "the page up to {} was written to the cache but the durable sync watermark \
                  could not be saved to the source: {e}",

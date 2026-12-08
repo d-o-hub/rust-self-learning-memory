@@ -292,7 +292,7 @@ pub mod semantic;
 pub mod spatiotemporal;
 pub mod storage;
 pub mod sync;
-pub use sync::StorageSynchronizer;
+pub use sync::{StorageSynchronizer, SyncDestination, SyncMode};
 pub mod types;
 
 // Re-export commonly used types

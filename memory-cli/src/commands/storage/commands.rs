@@ -10,6 +10,7 @@ use super::provenance::MetricValue;
 use super::sync::{SyncOptions, run_sync};
 use super::sync_result::SyncResult;
 use super::types::*;
+use do_memory_core::SyncDestination;
 
 // Command implementations
 pub async fn storage_stats(
@@ -83,7 +84,7 @@ pub(super) async fn collect_storage_stats(
 /// result with `status: "incomplete"` and then returns an error (non-zero exit).
 pub async fn sync_storage(
     memory: &do_memory_core::SelfLearningMemory,
-    _config: &Config,
+    config: &Config,
     format: OutputFormat,
     force: bool,
     dry_run: bool,
@@ -140,7 +141,17 @@ pub async fn sync_storage(
         }
     }
 
-    let options = SyncOptions::new(force, dry_run);
+    // Issue #1331: the checkpoint belongs to this cache, so a replacement redb
+    // file starts from its own baseline instead of inheriting the progress of
+    // the file it replaced. The resolved redb path is the stable identity we
+    // have; without one the pre-#1331 single key stays in use.
+    let destination_scope = match config.database.redb_path.as_deref() {
+        Some(path) if !path.trim().is_empty() => {
+            SyncDestination::new(path).unwrap_or_else(|_| SyncDestination::legacy())
+        }
+        _ => SyncDestination::legacy(),
+    };
+    let options = SyncOptions::new(force, dry_run).with_destination(destination_scope);
     let result = execute_sync(&source, &destination, options, &report_progress).await;
     format.print_output(&result)?;
     result.into_command_result()
@@ -156,12 +167,13 @@ pub(super) async fn execute_sync(
     options: SyncOptions,
     progress: &dyn Fn(&str),
 ) -> SyncResult {
+    let full = options.full;
     if Arc::ptr_eq(source, destination) {
-        return SyncResult::single_backend(options.full);
+        return SyncResult::single_backend(full);
     }
     run_sync(source, destination, options, progress)
         .await
-        .into_result(options.full)
+        .into_result(full)
 }
 
 /// Report engine progress on stderr, so `--format json` keeps stdout to one

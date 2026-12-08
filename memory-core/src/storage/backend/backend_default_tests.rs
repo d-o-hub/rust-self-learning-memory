@@ -321,8 +321,18 @@ async fn storage_backend_default_watermark_query_fails_loudly() {
     );
 
     // Durability hooks default to no-ops so metadata-less backends still compile.
-    assert!(backend.load_sync_watermark().await.unwrap().is_none());
-    backend.save_sync_watermark(Utc::now()).await.unwrap();
+    let destination = crate::sync::SyncDestination::legacy();
+    assert!(
+        backend
+            .load_sync_watermark(&destination)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    backend
+        .save_sync_watermark(&destination, Utc::now())
+        .await
+        .unwrap();
 }
 
 /// The default `delete_pattern` must fail closed: a backend that cannot delete

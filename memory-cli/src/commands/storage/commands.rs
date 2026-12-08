@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use indicatif::{ProgressBar, ProgressStyle};
-
 use crate::config::Config;
 use crate::errors::helpers;
 use crate::output::OutputFormat;
 
 use super::provenance::MetricValue;
+use super::sync::{SyncOptions, run_sync};
+use super::sync_result::SyncResult;
 use super::types::*;
 
 // Command implementations
@@ -64,6 +64,23 @@ pub(super) async fn collect_storage_stats(
     })
 }
 
+/// Reconcile the durable backend into the cache (`storage sync`, ADR-076).
+///
+/// Issue #1330 fixed three defects here:
+///
+/// * two slots that alias **one** backend handle are detected before any query,
+///   and reported as a single-backend result that performs zero writes instead
+///   of "syncing" two episodes into themselves;
+/// * episodes are paged in **modification order** (see `super::sync`), so an
+///   edit to an old episode still arrives and a >`MAX_QUERY_LIMIT` change set —
+///   including a timestamp tie at a page boundary — is not truncated;
+/// * `--force` is a complete scan (it can fill an empty cache with old
+///   episodes) and the run resumes from the source's durable watermark after
+///   downtime or a failed page.
+///
+/// All progress and diagnostics go to stderr; stdout carries exactly one
+/// result so `--format json` stays parseable. A required write failure prints a
+/// result with `status: "incomplete"` and then returns an error (non-zero exit).
 pub async fn sync_storage(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
@@ -71,9 +88,8 @@ pub async fn sync_storage(
     force: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    // Check if we have both storage backends
-    let (turso, redb) = match (memory.turso_storage(), memory.cache_storage()) {
-        (Some(t), Some(r)) => (Arc::clone(&t), Arc::clone(&r)),
+    let (source, destination) = match (memory.turso_storage(), memory.cache_storage()) {
+        (Some(durable), Some(cache)) => (Arc::clone(durable), Arc::clone(cache)),
         _ => {
             // ADR-076: sync is Turso↔redb reconciliation only — not pattern extraction.
             return Err(anyhow::anyhow!(helpers::format_error_message(
@@ -90,26 +106,23 @@ pub async fn sync_storage(
         }
     };
 
-    if dry_run {
-        println!("DRY RUN: Would synchronize data between Turso and redb storage");
-        println!("- Turso: durable storage backend");
-        println!("- redb: cache storage backend");
-        if force {
-            println!("- Force mode: full synchronization (last 24 hours)");
-        } else {
-            println!("- Incremental mode: sync recent changes (last hour)");
-        }
+    // Issue #1330: the default redb-only configuration aliases one handle into
+    // both slots (`create_redb_only_memory`). Reconciling a backend with itself
+    // is meaningless, so report it instead of writing every row twice.
+    if Arc::ptr_eq(&source, &destination) {
+        let result = SyncResult::single_backend(force);
+        format.print_output(&result)?;
         return Ok(());
     }
 
-    // Interactive confirmation for force sync
-    if force && format == OutputFormat::Human {
+    // Interactive confirmation for a full scan (unchanged behaviour).
+    if force && !dry_run && format == OutputFormat::Human {
         use colored::*;
         use dialoguer::Confirm;
 
         println!(
             "{}",
-            "WARNING: Force synchronization will process all data from the last 24 hours."
+            "WARNING: Force synchronization reads every episode from durable storage."
                 .yellow()
                 .bold()
         );
@@ -127,136 +140,34 @@ pub async fn sync_storage(
         }
     }
 
-    let start_time = std::time::Instant::now();
-
-    // Determine sync timeframe
-    let since = if force {
-        chrono::Utc::now() - chrono::Duration::hours(24)
-    } else {
-        chrono::Utc::now() - chrono::Duration::hours(1)
-    };
-
-    println!("Starting storage synchronization...");
-    println!(
-        "- Mode: {}",
-        if force {
-            "Full (24h)"
-        } else {
-            "Incremental (1h)"
-        }
-    );
-    println!("- Since: {}", since.format("%Y-%m-%d %H:%M:%S UTC"));
-
-    // Create progress bar
-    let progress = ProgressBar::new_spinner();
-    progress.set_style(
-        ProgressStyle::default_spinner()
-            .template("{spinner:.green} [{elapsed_precise}] {msg}")
-            .expect("ProgressStyle template is valid: uses standard format"),
-    );
-    progress.set_message("Querying episodes from Turso...");
-
-    // Query recent episodes from Turso (source of truth) - use max limit for sync
-    let episodes = match turso
-        .query_episodes_since(since, Some(do_memory_core::MAX_QUERY_LIMIT))
-        .await
-    {
-        Ok(episodes) => episodes,
-        Err(e) => {
-            progress.finish_with_message("Failed to query episodes");
-            return Err(anyhow::anyhow!(helpers::format_error_message(
-                &format!("Failed to query episodes from Turso: {}", e),
-                "Could not retrieve episodes from durable storage",
-                helpers::STORAGE_CONNECTION_HELP
-            )));
-        }
-    };
-
-    let mut episodes_synced = 0;
-    let mut patterns_synced = 0;
-    let mut heuristics_synced = 0;
-    let conflicts_resolved = 0;
-    let mut errors = 0;
-
-    progress.set_message(format!("Found {} episodes to sync", episodes.len()));
-    progress.set_length(episodes.len() as u64);
-
-    println!("Found {} episodes to sync", episodes.len());
-
-    // Sync episodes to redb cache
-    for episode in episodes {
-        progress.set_message(format!(
-            "Syncing episode {}",
-            &episode.episode_id.to_string()[..8]
-        ));
-
-        if let Err(e) = redb.store_episode(&episode).await {
-            eprintln!("Failed to sync episode {}: {}", episode.episode_id, e);
-            errors += 1;
-            progress.inc(1);
-            continue;
-        }
-        episodes_synced += 1;
-        progress.inc(1);
-
-        // Also sync patterns and heuristics if they exist
-        for pattern_id in &episode.patterns {
-            // Try to get pattern from Turso and store in redb
-            let Ok(Some(pattern)) = turso.get_pattern(*pattern_id).await else {
-                continue;
-            };
-            if let Err(e) = redb.store_pattern(&pattern).await {
-                eprintln!("Warning: Failed to sync pattern {}: {}", pattern_id, e);
-            } else {
-                patterns_synced += 1;
-            }
-        }
-        for heuristic_id in &episode.heuristics {
-            // Try to get heuristic from Turso and store in redb
-            let Ok(Some(heuristic)) = turso.get_heuristic(*heuristic_id).await else {
-                continue;
-            };
-            if let Err(e) = redb.store_heuristic(&heuristic).await {
-                eprintln!("Warning: Failed to sync heuristic {}: {}", heuristic_id, e);
-            } else {
-                heuristics_synced += 1;
-            }
-        }
-        if turso.supports_episode_summaries() && redb.supports_episode_summaries() {
-            if let Ok(Some(summary)) = turso.get_episode_summary(episode.episode_id).await {
-                if let Err(e) = redb.store_episode_summary(&summary).await {
-                    eprintln!(
-                        "Warning: Failed to sync episode summary {}: {}",
-                        episode.episode_id, e
-                    );
-                }
-            }
-        }
-    }
-
-    // Store sync timestamp (we'll use a simple approach since we can't access backend-specific methods)
-    // This is a limitation - in a full implementation, we'd need to extend the StorageBackend trait
-
-    let duration_ms = start_time.elapsed().as_millis() as u64;
-
-    progress.finish_with_message(format!(
-        "Sync completed in {:.2}s",
-        duration_ms as f64 / 1000.0
-    ));
-
-    let result = SyncResult {
-        episodes_synced,
-        patterns_synced,
-        heuristics_synced,
-        conflicts_resolved,
-        errors,
-        duration_ms,
-        force,
-    };
-
+    let options = SyncOptions::new(force, dry_run);
+    let result = execute_sync(&source, &destination, options, &report_progress).await;
     format.print_output(&result)?;
+    result.into_command_result()
+}
 
-    Ok(())
+/// Compute one sync result without printing it.
+///
+/// [`sync_storage`] prints exactly this value, so the alias guard, the paging
+/// engine, and the exit status all stay on one path.
+pub(super) async fn execute_sync(
+    source: &Arc<dyn do_memory_core::StorageBackend>,
+    destination: &Arc<dyn do_memory_core::StorageBackend>,
+    options: SyncOptions,
+    progress: &dyn Fn(&str),
+) -> SyncResult {
+    if Arc::ptr_eq(source, destination) {
+        return SyncResult::single_backend(options.full);
+    }
+    run_sync(source, destination, options, progress)
+        .await
+        .into_result(options.full)
+}
+
+/// Report engine progress on stderr, so `--format json` keeps stdout to one
+/// parseable result.
+fn report_progress(message: &str) {
+    eprintln!("{message}");
 }
 
 pub async fn vacuum_storage(

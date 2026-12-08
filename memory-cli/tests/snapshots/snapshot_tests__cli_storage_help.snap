@@ -8,7 +8,7 @@ Usage: do-memory-cli storage <COMMAND>
 
 Commands:
   stats        Show storage statistics
-  sync         Synchronize storage backends
+  sync         Synchronize storage backends (Turso durable -> redb cache)
   vacuum       Vacuum and optimize storage
   health       Check storage health
   connections  Show connection status

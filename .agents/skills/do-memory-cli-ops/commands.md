@@ -108,6 +108,15 @@ do-memory-cli storage sync [--force] [--dry-run]
 do-memory-cli st sync [--force] [--dry-run]
 ```
 
+Incremental sync reads the durable source in modification order from its
+persisted watermark, so a restart after downtime (or after a failed page)
+resumes instead of skipping. `--force` is a complete scan from the beginning and
+can fill an empty cache with old episodes. The command prints one result; with
+`--format json` it is the only thing on stdout, and `status: "incomplete"`
+means the cache is missing records (non-zero exit). When the durable and cache
+slots hold the same backend handle (the default redb-only configuration) the
+result is `status: "single_backend"` with zero writes.
+
 ### Vacuum
 
 ```bash

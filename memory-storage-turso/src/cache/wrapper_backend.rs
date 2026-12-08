@@ -107,6 +107,20 @@ impl StorageBackend for CachedTursoStorage {
             .map_err(|e| Error::Storage(format!("Query error: {}", e)))
     }
 
+    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        self.storage
+            .load_sync_watermark()
+            .await
+            .map_err(|e| Error::Storage(format!("Watermark load error: {}", e)))
+    }
+
+    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
+        self.storage
+            .save_sync_watermark(watermark)
+            .await
+            .map_err(|e| Error::Storage(format!("Watermark save error: {}", e)))
+    }
+
     async fn store_embedding(&self, id: &str, embedding: Vec<f32>) -> Result<()> {
         self.storage
             .store_embedding(id, embedding)
@@ -286,20 +300,6 @@ impl SyncWatermarkBackend for CachedTursoStorage {
             .query_episodes_modified_since(since, cursor, limit)
             .await
             .map_err(|e| Error::Storage(format!("Query error: {}", e)))
-    }
-
-    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
-        self.storage
-            .load_sync_watermark()
-            .await
-            .map_err(|e| Error::Storage(format!("Watermark load error: {}", e)))
-    }
-
-    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
-        self.storage
-            .save_sync_watermark(watermark)
-            .await
-            .map_err(|e| Error::Storage(format!("Watermark save error: {}", e)))
     }
 }
 

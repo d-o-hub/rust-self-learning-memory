@@ -371,3 +371,98 @@ fn test_readme_episode_quick_start_round_trip() {
         .assert()
         .success();
 }
+
+/// Issue #1330: with `--format json`, stdout carries exactly one parseable
+/// result and every diagnostic goes to stderr.
+///
+/// The default feature set is redb-only, so a redb-only configuration is the
+/// deterministic input: both slots alias one handle.
+#[test]
+fn test_storage_sync_json_stdout_is_one_result() {
+    let harness = CliHarness::new();
+    let redb_path = harness.temp_dir().join("only-cache.redb");
+    let redb_str = redb_path.display().to_string().replace('\\', "/");
+    std::fs::write(
+        harness.config_path(),
+        format!(
+            r#"
+[database]
+redb_path = "{redb_str}"
+
+[cli]
+default_format = "json"
+progress_bars = false
+"#
+        ),
+    )
+    .expect("write redb-only config");
+
+    let output = harness
+        .execute(["--format", "json", "storage", "sync"])
+        .env_remove("LOCAL_DATABASE_URL")
+        .env_remove("MEMORY_STORAGE_MODE")
+        .output()
+        .expect("run storage sync");
+
+    assert!(
+        output.status.success(),
+        "a single-backend sync is not an error: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).expect("stdout is utf-8");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).expect("stdout must be one JSON result");
+    assert_eq!(
+        parsed["status"], "single_backend",
+        "the aliased redb-only slots must be reported, not synced"
+    );
+    assert_eq!(parsed["episodes_synced"], 0);
+    assert!(
+        parsed["hint"].is_string(),
+        "the single-backend result must be actionable"
+    );
+
+    let stderr = String::from_utf8(output.stderr).expect("stderr is utf-8");
+    assert!(
+        stderr.contains("Initializing storage backends"),
+        "diagnostics belong on stderr; got: {stderr}"
+    );
+    assert!(
+        !stdout.contains("Initializing storage backends"),
+        "stdout must not carry diagnostics: {stdout}"
+    );
+}
+
+/// Issue #1330: a genuinely distinct durable+cache pair syncs and reports the
+/// modification-ordered paging it used. Only compiles with the `turso` feature,
+/// which is what supplies a distinct durable backend.
+#[cfg(feature = "turso")]
+#[test]
+fn test_storage_sync_dual_backends_complete_in_json() {
+    let harness = CliHarness::new();
+
+    let output = harness
+        .execute(["--format", "json", "storage", "sync"])
+        .env_remove("LOCAL_DATABASE_URL")
+        .env_remove("MEMORY_STORAGE_MODE")
+        .output()
+        .expect("run storage sync");
+
+    assert!(
+        output.status.success(),
+        "a dual-backend sync must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("stdout is utf-8");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout).expect("stdout must be one JSON result");
+    assert_eq!(parsed["status"], "completed");
+    assert_eq!(parsed["paging"], "modification_keyset");
+
+    let stderr = String::from_utf8(output.stderr).expect("stderr is utf-8");
+    assert!(
+        stderr.contains("Reading episodes modified since"),
+        "progress diagnostics belong on stderr; got: {stderr}"
+    );
+}

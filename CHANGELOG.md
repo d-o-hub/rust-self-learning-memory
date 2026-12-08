@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `do-memory-cli storage sync` reconciles real distinct backends and pages the
+  whole modification stream again (#1330). An aliased redb-only configuration is
+  detected before any query and reports `status: "single_backend"` with zero
+  writes; incremental sync pages the durable source in `(modified_at,
+  episode_id)` order and advances the durable watermark only after a whole page
+  was written, so an edit to an older episode, more than 1 000 changes, tied
+  modification timestamps across a page boundary and a restart after downtime all
+  arrive; `--force` scans from the epoch, which can fill an empty cache with old
+  episodes. stdout carries exactly one `SyncResult` (`status`, `mode`,
+  `resume_from`, `watermark`, per-kind counts, `message`, `hint`) with every
+  diagnostic on stderr, and a failed required write reports
+  `status: "incomplete"` with a non-zero exit.
+
 - Episode deletion is all-or-nothing across storage tiers again (#1328).
   `delete_episode` now deletes once per distinct backend (an aliased redb-only
   configuration no longer reports one transient failure twice), returns a backend

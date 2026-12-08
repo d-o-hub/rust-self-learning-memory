@@ -215,6 +215,16 @@ impl StorageBackend for ResilientStorage {
         .await
     }
 
+    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        self.circuit_call(|s| async move { s.load_sync_watermark().await })
+            .await
+    }
+
+    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
+        self.circuit_call(move |s| async move { s.save_sync_watermark(watermark).await })
+            .await
+    }
+
     async fn query_episodes_by_metadata(
         &self,
         key: &str,

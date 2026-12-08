@@ -122,6 +122,51 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
+    /// Load the durably persisted incremental-sync watermark, if any.
+    ///
+    /// The watermark is the highest `(modified_at, episode_id)` key that a
+    /// synchronizer has fully written to a cache. Persisting it next to the data
+    /// lets an interrupted run resume from durable progress instead of guessing
+    /// a time window: a window shorter than the downtime re-bases forward and
+    /// silently skips modifications.
+    ///
+    /// The default returns `Ok(None)` — "no durable progress recorded" — which
+    /// makes a caller start from the beginning rather than skip; backends with
+    /// durable metadata (Turso, redb) override it. See
+    /// [`StorageBackendCapabilities::supports_sync_watermarks`] for the
+    /// distinction between "no watermark yet" and "cannot persist one".
+    ///
+    /// The methods live on `StorageBackend` rather than on the sync-only
+    /// [`SyncWatermarkBackend`](crate::storage::SyncWatermarkBackend) because
+    /// every caller holds an `Arc<dyn StorageBackend>`; a capability reachable
+    /// only through a stricter trait bound forced callers to re-implement
+    /// incremental sync with `query_episodes_since` (issue #1330).
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the storage operation fails.
+    async fn load_sync_watermark(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        Ok(None)
+    }
+
+    /// Durably persist the incremental-sync watermark.
+    ///
+    /// Called only after a whole page has been written to the cache, so a failed
+    /// page leaves the previous watermark intact and is retried by the next run.
+    /// The watermark is inclusive: the next run re-reads the boundary instant and
+    /// deduplicates it with the idempotent cache write.
+    ///
+    /// The default is a no-op for backends without durable metadata; the caller's
+    /// in-memory watermark still governs the current process.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the storage operation fails.
+    async fn save_sync_watermark(&self, watermark: chrono::DateTime<chrono::Utc>) -> Result<()> {
+        let _ = watermark;
+        Ok(())
+    }
+
     /// Query episodes matching a metadata key-value pair (default limit: 100, max: 1000).
     async fn query_episodes_by_metadata(
         &self,

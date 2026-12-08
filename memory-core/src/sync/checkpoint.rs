@@ -235,6 +235,17 @@ mod tests {
     }
 
     #[test]
+    fn should_display_the_legacy_destination_and_a_scoped_id_verbatim() {
+        // Given: the unscoped destination and one with a caller-chosen id
+        let legacy = SyncDestination::legacy();
+        let scoped = SyncDestination::new("cache-b").unwrap();
+
+        // When/Then: operators see a stable label, and a scoped id prints as given
+        assert_eq!(legacy.to_string(), "legacy");
+        assert_eq!(scoped.to_string(), "cache-b");
+    }
+
+    #[test]
     fn should_prefer_in_memory_then_durable_then_baseline() {
         // Given: a baseline and two checkpoints
         let baseline = Utc::now() - chrono::Duration::hours(3);

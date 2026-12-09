@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The npm package metadata moves with the workspace version (issue #1365).
+  `memory-mcp/package.json` sat at `0.1.38` while the workspace was `0.2.0` and no
+  step rewrote it, because `prepare` only managed the Rust manifests, the tracker
+  docs and the lockfiles. `release_prepare_version` now rewrites the top-level
+  `"version"` key of every tracked `package.json` (a nested dependency object is
+  left alone), `verify-release-state.sh` fails when one disagrees with
+  `[workspace.package].version`, and the `release-version` self-test asserts both
+  directions on a fixture manifest.
 - The tracked do-harness pin moves to the newest upstream release, `v0.9.0`
   (`scripts/do-harness-version.txt`, plus the prose pins in `AGENTS.md`,
   `HARNESS.md`, the harness skill and the `skill-evals.yml` matrix). `0.8.0` and

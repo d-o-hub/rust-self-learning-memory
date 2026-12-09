@@ -347,6 +347,19 @@ release_prepare_version() {
                 "$root/AGENTS.md"
         fi
 
+        # npm package metadata carries the version that would be published, and
+        # no other step rewrites it: `memory-mcp/package.json` sat at 0.1.38
+        # through twelve workspace bumps (issue #1365). Only the top-level
+        # `"version"` key is rewritten — a dependency spec has no such key at
+        # two-space indentation.
+        while IFS= read -r manifest; do
+            [[ -n "$manifest" ]] || continue
+            release_substitute \
+                "/^  \"version\"[[:space:]]*:/ s/: .*/: \"$version\",/" \
+                "$manifest"
+        done < <(grep -rlE '^  "version"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' \
+            --include=package.json --exclude-dir=node_modules "$root" 2>/dev/null || true)
+
         # CHANGELOG: the accumulated Unreleased section becomes this release,
         # and a fresh empty Unreleased sits above it. One heading per version,
         # exactly one Unreleased (scripts/check-changelog-headings.sh).

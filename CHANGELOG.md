@@ -7,30 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### CI/CD
-
-- New harness sensor `test-fixture-duplication`
-  (`scripts/check-test-fixture-duplication.sh`, added to the `verification` set)
-  closes the gap that reddened SonarCloud “Duplication on New Code” on three PRs in
-  a row (#1358, #1360, #1361): a test fixture copied from one test file into
-  another was only discoverable after the push. The script normalises the way the
-  vendored detector does — comments stripped, whitespace collapsed, and string,
-  char and numeric literals replaced by placeholders — and reports maximal runs of
-  30 or more normalised lines shared by two *different* files, so a literal-only
-  “rewrite” cannot pass locally while Sonar still fails it; measured the wrong way
-  round on #1361, where rewording messages took the PR from 163 to 199 duplicated
-  lines because the detector fingerprints normalised tokens, not text. The window
-  is 30 rather than 40 because the block Sonar still flagged after #1361's
-  shared-fixture refactor measured 34 normalised lines: a 40-line window modelled
-  the gate without being able to see what it reported. The total ratchets against
-  `scripts/test-fixture-duplication-baseline.txt` (1 185 lines in 34 blocks today,
-  mostly the repeated `StorageBackend` test doubles), and the baseline may only go
-  down: remove the copy, then re-run `--write`. `--self-test` proves the four
-  boundary cases in throwaway trees (literal-only copy detected, genuine rewrite
-  ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
-  nothing could be checked (`python3` absent, not a git work tree), never a pass.
-
 ### Changed
+- Both dependency graphs take the whole semver-compatible patch/minor stream
+  (issue #1364): 194 crates in `Cargo.lock` and 138 in the excluded
+  `fuzz/Cargo.lock`. The constraints that make this more than `cargo update` all
+  hold after the sweep — `libsql` still resolves to the single `0.9.30`
+  (`chaotic_semantic_memory` pins that line, and two versions duplicate its
+  exported C symbols under `csm`), `serde` stays on the un-yanked `1.0.230` from
+  #1366, and `sha2` keeps one `0.11.3` alongside the older `0.10.9` the graph
+  already carried. `cargo check --workspace --locked` compiles, and
+  `check-dependency-audit.sh` reports 0 vulnerabilities on **both** lockfiles
+  with the waivers in `deny.toml` / `.cargo/audit.toml` unchanged.
 
 - The npm package metadata moves with the workspace version (issue #1365).
   `memory-mcp/package.json` sat at `0.1.38` while the workspace was `0.2.0` and no
@@ -51,6 +38,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both report a shipped branch as unmerged (LESSON-094). Do not remove a merged
   branch's worktree on ancestry evidence, and do not `--force` one on that false
   signal.
+
+### CI/CD
+- New harness sensor `test-fixture-duplication`
+  (`scripts/check-test-fixture-duplication.sh`, added to the `verification` set)
+  closes the gap that reddened SonarCloud “Duplication on New Code” on three PRs in
+  a row (#1358, #1360, #1361): a test fixture copied from one test file into
+  another was only discoverable after the push. The script normalises the way the
+  vendored detector does — comments stripped, whitespace collapsed, and string,
+  char and numeric literals replaced by placeholders — and reports maximal runs of
+  30 or more normalised lines shared by two *different* files, so a literal-only
+  “rewrite” cannot pass locally while Sonar still fails it; measured the wrong way
+  round on #1361, where rewording messages took the PR from 163 to 199 duplicated
+  lines because the detector fingerprints normalised tokens, not text. The window
+  is 30 rather than 40 because the block Sonar still flagged after #1361's
+  shared-fixture refactor measured 34 normalised lines: a 40-line window modelled
+  the gate without being able to see what it reported. The total ratchets against
+  `scripts/test-fixture-duplication-baseline.txt` (1 185 lines in 34 blocks today,
+  mostly the repeated `StorageBackend` test doubles), and the baseline may only go
+  down: remove the copy, then re-run `--write`. `--self-test` proves the four
+  boundary cases in throwaway trees (literal-only copy detected, genuine rewrite
+  ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
+  nothing could be checked (`python3` absent, not a git work tree), never a pass.
 
 ### Fixed
 - `scripts/dogfood-coding-workflow.sh` no longer reports a product defect from a

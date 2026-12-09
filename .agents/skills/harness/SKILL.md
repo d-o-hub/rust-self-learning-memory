@@ -44,7 +44,7 @@ then it needs conflict surgery — and a rescued diff stops applying at all
 stranded this way in one session (LESSON-093).
 
 ## Feedback Sensors
-Pinned harness version: `v0.7.0` (the newest upstream release). Signal sets defined in `do-harness.toml`:
+Pinned harness version: `v0.9.0` (the newest upstream release). Signal sets defined in `do-harness.toml`:
 
 | Signal Set / Mode | Command | Stage |
 |-------------------|---------|-------|

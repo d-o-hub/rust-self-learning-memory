@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   left alone), `verify-release-state.sh` fails when one disagrees with
   `[workspace.package].version`, and the `release-version` self-test asserts both
   directions on a fixture manifest.
+- The tracked do-harness pin moves to the newest upstream release, `v0.9.0`
+  (`scripts/do-harness-version.txt`, plus the prose pins in `AGENTS.md`,
+  `HARNESS.md`, the harness skill and the `skill-evals.yml` matrix). `0.8.0` and
+  `0.9.0` declare no breaking changes and neither needs a pack migration. The
+  suspected blocker, `d-o-hub/do-harness#745` (`inputs_changed_during_run` with
+  matching fingerprints), does not reproduce here: with the checksum-verified
+  `0.9.0` binary both probes pass (`check-do-harness-compat.sh --offline` resolves
+  5 feedback / 25 verification sensors; `check-do-harness-doctrine.sh` accepts all
+  57 patterns), and the acceptance evidence is a whole-set re-record rather than a
+  partial `--only` run, which leaves the set with beats from two binaries and
+  reads as `stale (workspace_changed)`.
 
 - Cleanup is now part of the merge, not a later chore: the moment a PR reads
   `MERGED`, its worktree and branch are removed in the same session, unprompted.

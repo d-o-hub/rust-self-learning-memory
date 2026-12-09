@@ -131,6 +131,21 @@ do-memory-core = { path = "../memory-core", version = "0.1.40", features = ["age
 libsql = { package = "do-memory-libsql", version = "0.9.30" }
 EOF
 
+# npm package metadata: a stale top-level version that prepare must rewrite,
+# and a nested dependency object whose version must stay untouched (issue #1365).
+cat >"$repo/memory-mcp/package.json" <<'EOF'
+{
+  "name": "do-memory-mcp-server",
+  "version": "0.1.38",
+  "main": "index.js",
+  "dependencies": {
+    "example": {
+      "version": "9.9.9"
+    }
+  }
+}
+EOF
+
 cat >"$repo/memory-core/Cargo.toml" <<'EOF'
 [package]
 name = "do-memory-core"
@@ -284,6 +299,8 @@ wrote memory-mcp/Cargo.toml 'libsql = { package = "do-memory-libsql", version = 
     "prepare leaves a renamed dependency's own version alone"
 absent memory-mcp/Cargo.toml 'version = "0.1.40"' "the stale pin is gone"
 wrote AGENTS.md "**Workspace version**: \`v2.1.0\`" "prepare rewrites the AGENTS.md version"
+wrote memory-mcp/package.json '"version": "2.1.0",' "prepare rewrites the npm package version"
+wrote memory-mcp/package.json '"version": "9.9.9"' "prepare leaves a nested dependency version alone"
 wrote CHANGELOG.md '## [2.1.0] - ' "prepare retitles Unreleased to the released version"
 if [[ "$(grep -cE '^## \[Unreleased\]' "$repo/CHANGELOG.md")" = "1" ]]; then
     pass "exactly one Unreleased heading survives"

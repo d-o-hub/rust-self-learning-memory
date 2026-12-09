@@ -12,8 +12,10 @@
 
 set -euo pipefail
 
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+readonly PROJECT_ROOT
 
 CHECK_TAG=false
 CHECK_UNRELEASED=false
@@ -75,6 +77,23 @@ else
   echo "  ⚠️  Could not read workspace members (cargo metadata failed)"
   warnings=$((warnings + 1))
 fi
+
+# ─── 2b. Check npm package metadata ───
+# A package.json version is what npm would publish, and no other check reads it:
+# memory-mcp/package.json sat at 0.1.38 through twelve workspace bumps (#1365).
+echo ""
+echo "── Checking npm package versions ──"
+while IFS= read -r pkg; do
+  [[ -n "$pkg" ]] || continue
+  pkg_version="$(sed -nE 's/^  "version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$pkg" | head -1)"
+  [[ -n "$pkg_version" ]] || continue
+  if [[ "$pkg_version" != "$WORKSPACE_VERSION" ]]; then
+    echo "  ❌ $pkg has version $pkg_version (expected $WORKSPACE_VERSION)"
+    failures=$((failures + 1))
+  else
+    echo "  ✅ $pkg = $pkg_version"
+  fi
+done < <(find . -name package.json -not -path '*/node_modules/*' -not -path './target/*' 2>/dev/null | sort)
 
 # ─── 3. Check ROADMAP_ACTIVE.md ───
 echo ""

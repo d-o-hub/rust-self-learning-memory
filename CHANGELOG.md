@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+- Dedicated checkpoint projection query (ADR-085 HY-03): `StorageBackend::get_checkpoints`
+  is capability-gated via `StorageBackendCapabilities::supports_checkpoints_query` and
+  implemented by `TursoStorage` (including the `ResilientStorage` and `CachedTursoStorage`
+  wrappers) as a direct `checkpoints`-column read, so listing checkpoints no longer
+  deserializes the full episode. `SelfLearningMemory::get_checkpoints` projects from the
+  in-memory tier, uses the durable projection when advertised, and falls back to the
+  previous full-episode read otherwise; `do-memory-cli episode checkpoint list` uses it and
+  the last TODO in production source is gone.
+- CLI `do-memory-cli episode cleanup` subcommand (`memory-cli/src/commands/episode/core/cleanup.rs`)
+  and MCP `cleanup_episodes` tool (`memory-mcp/src/server/tools/episode_get.rs`), exposing
+  policy-based episode retention and garbage collection (`WG-075`) with presets (`default`,
+  `storage-limited`, `aggressive`, `archival`), criterion overrides, candidate counting
+  (`--count-only` / `count_only`), preview-only defaults, and explicit `--confirm` for
+  live CLI deletion (`confirm: true` in MCP).
+- Persisted semantic `EpisodeSummary` exposure in `do-memory-cli episode view <EPISODE_ID>`
+  and the MCP `get_episode` tool response (`summary` field), plus automatic summary mirroring
+  during `StorageSynchronizer` incremental/single-episode syncs and `do-memory-cli storage sync`.
+- `ResilientStorage` and `CachedTursoStorage` delegation for `supports_episode_summaries`,
+  `supports_episode_cleanup`, `store_episode_summary`, `get_episode_summary`,
+  `cleanup_episodes`, and `count_cleanup_candidates`, including adaptive episode-cache eviction
+  on `CachedTursoStorage::cleanup_episodes`.
+- Candidate retrieval window expansion (`candidate_window(limit) = max(limit * 4, 64)`) in
+  `examples/adaptive_discovery/memory_store.rs` and `docs/ADAPTIVE_SOURCE_DISCOVERY.md` so
+  quality-weighted retrieval does not starve a query family's lower-ranked blocked attempts.
+- Durable `EpisodeSummary` persistence across `StorageBackend` (`store_episode_summary`,
+  `get_episode_summary`) gated by `StorageBackendCapabilities::supports_episode_summaries`,
+  implemented for both `TursoStorage` (`episode_summaries`) and `RedbStorage`
+  (`SUMMARIES_TABLE`), plus `SelfLearningMemory::get_episode_summary` with cache/fallback
+  hydration.
+- Policy-driven episode retention and garbage collection (`WG-075`): implemented
+  `EpisodeRetentionPolicy::select_cleanup_candidates`, `cleanup_episodes`, and
+  `count_cleanup_candidates` (`supports_episode_cleanup() == true`) on `TursoStorage`,
+  `RedbStorage`, and `SelfLearningMemory`.
+- `examples/adaptive_source_discovery.rs` — an external-consumer example for adaptive
+  web/source discovery. It records each discovery attempt as an episode (plan, provider,
+  redacted endpoint, outcome class, latency, cost), retrieves prior episodes by query
+  family, and lets a bounded planner keep the static baseline or move to one alternative
+  that the evidence already contains. Includes a deterministic fixture dataset, a
+  cross-process decision-fingerprint restart check, memory-harness trace emission, and a
+  scoring report that is self-checking against dataset expectations (#1281).
+- `docs/ADAPTIVE_SOURCE_DISCOVERY.md` — integration guide for the example: dataset schema,
+  bounded decision rules, redaction contract, scoring definitions, and replay commands.
+- `scripts/dogfood-coding-workflow.sh` — an end-to-end workflow gate that creates a
+  real episode, logs steps, completes it, checks cross-process pattern/storage parity,
+  reads the durable SQLite sibling, exercises tags/journal commands, and handshakes the
+  MCP server (`initialize`, `tools/list`, `health_check`, `query_memory`).
+- `memory-harness` `record-trace.sh` plus a trace schema that replay/export consume:
+  `task`, `domain`, `project`, `outcome` and `steps` are now recorded and documented.
+- `otel` feature in `do-memory-core`: a push-based OTLP/HTTP tracing exporter that is
+  inert unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, with endpoint credential redaction
+  and a clamped trace-id sampler (ADR-084).
+- `LearningOrchestrator` in `memory-core/src/learning/orchestrator.rs`: owns reward
+  and reflection analysis and dispatches pattern extraction to the async queue or the
+  caller's synchronous path. `complete_episode_checked` now routes the learning cycle
+  through it; the public memory API is unchanged.
+- Playbook steps are attributed to the pattern that produced them:
+  `RecommendedPlaybook::step_sources` carries a `PlaybookStepSource { order, pattern_id,
+  episode_ids }` for every emitted step (plus `step_source(order)` for lookup), captured in
+  the same gate that accepts a step, so a step truncated by `max_steps` is never cited. The
+  field is additive and omitted when empty, so older records and existing clients are
+  unaffected; the same mapping appears in the MCP `recommend_playbook` response and in
+  `do-memory-cli playbook recommend` output, and a cited ID can be passed straight to
+  `record_recommendation_feedback`. `docs/PLAYBOOKS_AND_CHECKPOINTS.md` documents the
+  recommend → cite → feedback flow (#1303).
+
 ### Changed
 - Both dependency graphs take the whole semver-compatible patch/minor stream
   (issue #1364): 194 crates in `Cargo.lock` and 138 in the excluded
@@ -50,27 +118,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branch's worktree on ancestry evidence, and do not `--force` one on that false
   signal.
 
-### CI/CD
-- New harness sensor `test-fixture-duplication`
-  (`scripts/check-test-fixture-duplication.sh`, added to the `verification` set)
-  closes the gap that reddened SonarCloud “Duplication on New Code” on three PRs in
-  a row (#1358, #1360, #1361): a test fixture copied from one test file into
-  another was only discoverable after the push. The script normalises the way the
-  vendored detector does — comments stripped, whitespace collapsed, and string,
-  char and numeric literals replaced by placeholders — and reports maximal runs of
-  30 or more normalised lines shared by two *different* files, so a literal-only
-  “rewrite” cannot pass locally while Sonar still fails it; measured the wrong way
-  round on #1361, where rewording messages took the PR from 163 to 199 duplicated
-  lines because the detector fingerprints normalised tokens, not text. The window
-  is 30 rather than 40 because the block Sonar still flagged after #1361's
-  shared-fixture refactor measured 34 normalised lines: a 40-line window modelled
-  the gate without being able to see what it reported. The total ratchets against
-  `scripts/test-fixture-duplication-baseline.txt` (1 185 lines in 34 blocks today,
-  mostly the repeated `StorageBackend` test doubles), and the baseline may only go
-  down: remove the copy, then re-run `--write`. `--self-test` proves the four
-  boundary cases in throwaway trees (literal-only copy detected, genuine rewrite
-  ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
-  nothing could be checked (`python3` absent, not a git work tree), never a pass.
+- Prepared-statement cache capacity is configurable (ADR-085 HY-04, `STOR-02`):
+  `TursoConfig::prepared_cache_config` accepts a `PreparedCacheConfig` and every
+  `TursoStorage` constructor now passes it to the cache instead of a fixed default.
+  `PreparedStatementCache::default()` derives from `PreparedCacheConfig::default()`
+  rather than repeating the `100` literal, so the default capacity is unchanged
+  and gains a single source of truth.
+- ADR lifecycle closeout: ADR-080 / ADR-081 / ADR-082 are now `Accepted` with the
+  attribution, receipt, restart, capability, and ranking tests as evidence. ADR-028 /
+  ADR-042 / ADR-043 were rebaselined to the implemented code, and ADR-060 is `Accepted`
+  after Option 1 (remove `#[deprecated]`) landed.
+- Revalidated ACT-404 on 2026-11-16: `libsql 0.10.0` still pins `rustls 0.22.4`,
+  `augurs`/`agentfs` still pin `lru 0.9`/`0.12`, and no patched
+  `libsql-sqlite3-parser` release exists — no bump is justified.
+
+### Removed
+- The dead `do_memory_core::features::COHERE_ENABLED` constant: it was gated on a
+  `cohere-embeddings` feature that was never declared in `memory-core/Cargo.toml`, and the
+  accompanying `#[allow(unexpected_cfgs)]` suppressed exactly the diagnostic that would have
+  flagged it. The selectable embedding providers remain `local`, `openai`, and `mistral`
+  (Cohere has no runtime adapter — ADR-085 F-1).
+- The last stale `#[allow(deprecated)]` in `memory-mcp` (`server_impl/jsonrpc.rs`);
+  `handle_shutdown` is no longer deprecated and the suppression is gone.
 
 ### Fixed
 - `scripts/dogfood-coding-workflow.sh` no longer reports a product defect from a
@@ -159,103 +228,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   backend and requested path instead of falling back to process-local memory and
   acknowledging writes that disappear (#1325).
 
-## [0.2.0] - 2026-11-30
-
-### Added
-
-- Dedicated checkpoint projection query (ADR-085 HY-03): `StorageBackend::get_checkpoints`
-  is capability-gated via `StorageBackendCapabilities::supports_checkpoints_query` and
-  implemented by `TursoStorage` (including the `ResilientStorage` and `CachedTursoStorage`
-  wrappers) as a direct `checkpoints`-column read, so listing checkpoints no longer
-  deserializes the full episode. `SelfLearningMemory::get_checkpoints` projects from the
-  in-memory tier, uses the durable projection when advertised, and falls back to the
-  previous full-episode read otherwise; `do-memory-cli episode checkpoint list` uses it and
-  the last TODO in production source is gone.
-- CLI `do-memory-cli episode cleanup` subcommand (`memory-cli/src/commands/episode/core/cleanup.rs`)
-  and MCP `cleanup_episodes` tool (`memory-mcp/src/server/tools/episode_get.rs`), exposing
-  policy-based episode retention and garbage collection (`WG-075`) with presets (`default`,
-  `storage-limited`, `aggressive`, `archival`), criterion overrides, candidate counting
-  (`--count-only` / `count_only`), preview-only defaults, and explicit `--confirm` for
-  live CLI deletion (`confirm: true` in MCP).
-- Persisted semantic `EpisodeSummary` exposure in `do-memory-cli episode view <EPISODE_ID>`
-  and the MCP `get_episode` tool response (`summary` field), plus automatic summary mirroring
-  during `StorageSynchronizer` incremental/single-episode syncs and `do-memory-cli storage sync`.
-- `ResilientStorage` and `CachedTursoStorage` delegation for `supports_episode_summaries`,
-  `supports_episode_cleanup`, `store_episode_summary`, `get_episode_summary`,
-  `cleanup_episodes`, and `count_cleanup_candidates`, including adaptive episode-cache eviction
-  on `CachedTursoStorage::cleanup_episodes`.
-- Candidate retrieval window expansion (`candidate_window(limit) = max(limit * 4, 64)`) in
-  `examples/adaptive_discovery/memory_store.rs` and `docs/ADAPTIVE_SOURCE_DISCOVERY.md` so
-  quality-weighted retrieval does not starve a query family's lower-ranked blocked attempts.
-- Durable `EpisodeSummary` persistence across `StorageBackend` (`store_episode_summary`,
-  `get_episode_summary`) gated by `StorageBackendCapabilities::supports_episode_summaries`,
-  implemented for both `TursoStorage` (`episode_summaries`) and `RedbStorage`
-  (`SUMMARIES_TABLE`), plus `SelfLearningMemory::get_episode_summary` with cache/fallback
-  hydration.
-- Policy-driven episode retention and garbage collection (`WG-075`): implemented
-  `EpisodeRetentionPolicy::select_cleanup_candidates`, `cleanup_episodes`, and
-  `count_cleanup_candidates` (`supports_episode_cleanup() == true`) on `TursoStorage`,
-  `RedbStorage`, and `SelfLearningMemory`.
-- `examples/adaptive_source_discovery.rs` — an external-consumer example for adaptive
-  web/source discovery. It records each discovery attempt as an episode (plan, provider,
-  redacted endpoint, outcome class, latency, cost), retrieves prior episodes by query
-  family, and lets a bounded planner keep the static baseline or move to one alternative
-  that the evidence already contains. Includes a deterministic fixture dataset, a
-  cross-process decision-fingerprint restart check, memory-harness trace emission, and a
-  scoring report that is self-checking against dataset expectations (#1281).
-- `docs/ADAPTIVE_SOURCE_DISCOVERY.md` — integration guide for the example: dataset schema,
-  bounded decision rules, redaction contract, scoring definitions, and replay commands.
-- `scripts/dogfood-coding-workflow.sh` — an end-to-end workflow gate that creates a
-  real episode, logs steps, completes it, checks cross-process pattern/storage parity,
-  reads the durable SQLite sibling, exercises tags/journal commands, and handshakes the
-  MCP server (`initialize`, `tools/list`, `health_check`, `query_memory`).
-- `memory-harness` `record-trace.sh` plus a trace schema that replay/export consume:
-  `task`, `domain`, `project`, `outcome` and `steps` are now recorded and documented.
-- `otel` feature in `do-memory-core`: a push-based OTLP/HTTP tracing exporter that is
-  inert unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, with endpoint credential redaction
-  and a clamped trace-id sampler (ADR-084).
-- `LearningOrchestrator` in `memory-core/src/learning/orchestrator.rs`: owns reward
-  and reflection analysis and dispatches pattern extraction to the async queue or the
-  caller's synchronous path. `complete_episode_checked` now routes the learning cycle
-  through it; the public memory API is unchanged.
-- Playbook steps are attributed to the pattern that produced them:
-  `RecommendedPlaybook::step_sources` carries a `PlaybookStepSource { order, pattern_id,
-  episode_ids }` for every emitted step (plus `step_source(order)` for lookup), captured in
-  the same gate that accepts a step, so a step truncated by `max_steps` is never cited. The
-  field is additive and omitted when empty, so older records and existing clients are
-  unaffected; the same mapping appears in the MCP `recommend_playbook` response and in
-  `do-memory-cli playbook recommend` output, and a cited ID can be passed straight to
-  `record_recommendation_feedback`. `docs/PLAYBOOKS_AND_CHECKPOINTS.md` documents the
-  recommend → cite → feedback flow (#1303).
-
-### Changed
-
-- Prepared-statement cache capacity is configurable (ADR-085 HY-04, `STOR-02`):
-  `TursoConfig::prepared_cache_config` accepts a `PreparedCacheConfig` and every
-  `TursoStorage` constructor now passes it to the cache instead of a fixed default.
-  `PreparedStatementCache::default()` derives from `PreparedCacheConfig::default()`
-  rather than repeating the `100` literal, so the default capacity is unchanged
-  and gains a single source of truth.
-- ADR lifecycle closeout: ADR-080 / ADR-081 / ADR-082 are now `Accepted` with the
-  attribution, receipt, restart, capability, and ranking tests as evidence. ADR-028 /
-  ADR-042 / ADR-043 were rebaselined to the implemented code, and ADR-060 is `Accepted`
-  after Option 1 (remove `#[deprecated]`) landed.
-- Revalidated ACT-404 on 2026-11-16: `libsql 0.10.0` still pins `rustls 0.22.4`,
-  `augurs`/`agentfs` still pin `lru 0.9`/`0.12`, and no patched
-  `libsql-sqlite3-parser` release exists — no bump is justified.
-
-### Removed
-
-- The dead `do_memory_core::features::COHERE_ENABLED` constant: it was gated on a
-  `cohere-embeddings` feature that was never declared in `memory-core/Cargo.toml`, and the
-  accompanying `#[allow(unexpected_cfgs)]` suppressed exactly the diagnostic that would have
-  flagged it. The selectable embedding providers remain `local`, `openai`, and `mistral`
-  (Cohere has no runtime adapter — ADR-085 F-1).
-- The last stale `#[allow(deprecated)]` in `memory-mcp` (`server_impl/jsonrpc.rs`);
-  `handle_shutdown` is no longer deprecated and the suppression is gone.
-
-### Fixed
-
 - `complete_episode_checked` now persists generated semantic `EpisodeSummary` records to
   advertising cache and durable storage backends instead of only the in-memory map,
   `TursoStorage::store_episode` and `store_episodes_batch` use `ON CONFLICT(episode_id) DO UPDATE`
@@ -281,7 +253,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   survive a replay.
 
 ### Security
-
 - Updated `libz-sys` from 1.1.31 to 1.1.33 in `Cargo.lock` and `fuzz/Cargo.lock`, fixing
   RUSTSEC-2026-0544 (zlib heap buffer overflow in `gz_vacate()` on non-blocking `gzwrite()`
   stalls). It enters the graph only through `turso_core`'s build script (`built` → `git2` →
@@ -300,6 +271,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failing the `cargo deny` yanked-crate check in the Security and Supply Chain
   Security workflows. `sha2` is a direct `do-memory-core` dependency; the fuzz graph
   resolves 0.11.0 and is unaffected.
+
+### CI/CD
+- New harness sensor `test-fixture-duplication`
+  (`scripts/check-test-fixture-duplication.sh`, added to the `verification` set)
+  closes the gap that reddened SonarCloud “Duplication on New Code” on three PRs in
+  a row (#1358, #1360, #1361): a test fixture copied from one test file into
+  another was only discoverable after the push. The script normalises the way the
+  vendored detector does — comments stripped, whitespace collapsed, and string,
+  char and numeric literals replaced by placeholders — and reports maximal runs of
+  30 or more normalised lines shared by two *different* files, so a literal-only
+  “rewrite” cannot pass locally while Sonar still fails it; measured the wrong way
+  round on #1361, where rewording messages took the PR from 163 to 199 duplicated
+  lines because the detector fingerprints normalised tokens, not text. The window
+  is 30 rather than 40 because the block Sonar still flagged after #1361's
+  shared-fixture refactor measured 34 normalised lines: a 40-line window modelled
+  the gate without being able to see what it reported. The total ratchets against
+  `scripts/test-fixture-duplication-baseline.txt` (1 185 lines in 34 blocks today,
+  mostly the repeated `StorageBackend` test doubles), and the baseline may only go
+  down: remove the copy, then re-run `--write`. `--self-test` proves the four
+  boundary cases in throwaway trees (literal-only copy detected, genuine rewrite
+  ignored, under-threshold ignored, same-file copy ignored), and exit `2` means
+  nothing could be checked (`python3` absent, not a git work tree), never a pass.
 
 ## [0.1.50] - 2026-11-15
 

@@ -164,7 +164,7 @@ jobs:
         # Keep in step with scripts/do-harness-version.txt; the step below fails loudly
         # rather than silently testing nothing when the two drift apart. One entry: this
         # repository uses only the newest upstream release, never an older one.
-        version: ['0.7.0']
+        version: ['0.9.0']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The tracked do-harness pin moves to the newest upstream release, `v0.10.0`
+  (`scripts/do-harness-version.txt`, plus the prose pins in `AGENTS.md`, `HARNESS.md`, the
+  harness skill and the `skill-evals.yml` matrix). `0.10.0` declares no breaking changes and
+  needs no pack migration. It also reports a stale binary instead of trusting it, and its
+  `pre-commit` hook refuses a commit made on a protected branch.
+- The `test` sensor now declares `timeout = 1200` (`do-harness.toml`). The suite needs
+  ~10-11 minutes on a development machine — the e2e CLI workflow tests alone run 50-95 s
+  each — so the 600 s default reported a passing suite as `timed out`, which is
+  indistinguishable from a real failure in the evidence artifact. CI runs nextest directly
+  and is unaffected by this budget.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

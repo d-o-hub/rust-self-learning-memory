@@ -101,6 +101,10 @@ argv = [
   "--exclude",
   "do-memory-test-utils",
 ]
+# The suite needs ~10-11 minutes on a development machine (the e2e CLI workflows alone
+# run 50-95s each), so the 600s default turned a passing suite into a spurious timeout.
+# CI uses nextest directly and is unaffected; this budget is the local evidence boundary.
+timeout = 1200
 inputs = ["**/*.rs", "memory-core/src/retrieval/cascade/ontology.json", "**/Cargo.toml", "tests/**", ".config/nextest.toml", ".cargo/config.toml"]
 
 # Dedicated CSM feature test suite matching CI csm-tests job (issue #1045).

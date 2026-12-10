@@ -28,5 +28,5 @@
 # database a *newer* harness has migrated, an older binary reports `doctor check failed:
 # newer than this binary (23 applied, max 21)` — local state, not a property of this pack,
 # and one more reason to run only the newest release.
-pin = "0.9.0"
-validated_through = "0.9.0"
+pin = "0.10.0"
+validated_through = "0.10.0"

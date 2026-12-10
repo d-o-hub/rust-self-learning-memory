@@ -30,7 +30,7 @@
 - **Process gaps closed:** released-CLI dogfood is a mandatory release-guard step; the
   generated `.opencode/package-lock.json` is untracked/ignored (alert #35 `fixed`); the
   toolchain is pinned to `1.99.1`; ADR-079 stage 4 is proven live (#1229); the harness pin
-  is measured (`v0.7.0`) with a status-contract probe.
+  is measured (`v0.10.0`) with a status-contract probe.
 - **Plans gap closed 2026-11-15:** completed registers archived and the active set
   rewritten forward-only; the unmeasured `forced_go` R-F records are superseded by a
   schema-valid `NO-GO` backlog artifact.

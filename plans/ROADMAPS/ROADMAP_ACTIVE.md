@@ -1,11 +1,12 @@
 # Active Development Roadmap
 
-**Last Updated**: 2026-11-24
-**Released Version**: v0.2.0 (release preparation; tag and publication pending green main CI)
-**Workspace Version**: 0.2.0 (release preparation)
-**Branch**: `main` @ `eb076391`
-**Open PRs / issues**: `gh pr list` / `gh issue list` are the live sources; Dependabot group
-PRs may be open
+**Last Updated**: 2026-12-10
+**Released Version**: v0.2.0 (`725136fe`, GitHub Release 2026-12-09T20:05:31Z, 37 assets; all
+four registered crates verified at `0.2.0` on crates.io)
+**Workspace Version**: 0.2.1 (post-release development bump)
+**Branch**: `main` @ `725136fe`
+**Open PRs / issues**: `gh pr list` / `gh issue list` are the live sources; only this
+post-release bump PR was open when it was written
 
 ## Active forward work
 
@@ -13,10 +14,11 @@ PRs may be open
 |----------|------|------|------------|--------|
 | P1 | Security | Track the four upstream-blocked advisory families; re-test only when a pinning chain moves | `cargo tree` on both graphs proves the chain moved; no no-op bump PR | ⏸ upstream (ACT-404) |
 | P2 | Governance | ADR-080 / ADR-081 / ADR-082 lifecycle acceptance | maintainer flips `Proposed` → `Accepted` with recorded evidence | ✅ 2026-11-16 |
-| P2 | Harness | Keep the pin, prose, gate contract and skill-evals matrix on one measured version | both probes green against the published binary | ✅ `v0.7.0` |
+| P2 | Harness | Keep the pin, prose, gate contract and skill-evals matrix on one measured version | both probes green against the published binary | ✅ `v0.10.0` (newest upstream release) |
 | P2 | Product | External-consumer example: episodic memory drives adaptive web/source discovery (#1281 + candidate window) | deterministic fixture run + restart fingerprint + self-checking expectations | ✅ 2026-11-24 |
 | P2 | Product | Durable `EpisodeSummary` & retention cleanup (`WG-075`) across core, Turso/redb/wrappers, sync, CLI, and MCP | summaries round-trip and sync; `episode cleanup` CLI and `cleanup_episodes` MCP tool verified | ✅ 2026-11-24 |
-| P3 | Release | `v0.1.50` shipped and dogfooded; bump the workspace to `0.1.51` in the post-release PR | release + publish chains green; four crates at `0.1.50`; dogfood recorded | ✅ 2026-11-16 |
+| P1 | Release | Released-CLI dogfood for `v0.2.0` — published assets are redb-only (no Turso backend, no embedding provider), so durability/parity cannot be verified | `dist-workspace.toml` builds `do-memory-cli` with the non-default features; dogfood repeated on the next release asset | ⛔ blocked (the `v0.2.0` tag and assets are immutable; fix forward) |
+| P3 | Release | `v0.2.0` shipped; bump the workspace to `0.2.1` in the post-release PR | release + publish chains green; four crates at `0.2.0` | ✅ 2026-12-09 |
 | P3 | Plans | Keep this active set compact; archive completed waves | `validate-plans.sh --all` green; dated root files ≤5 | ✅ 2026-11-24 |
 
 ## Gated product backlog (R-F)
@@ -58,12 +60,14 @@ An item moves back into "active forward work" only on the same evidence.
 
 1. Confirm cadence and a clean tracker: `./scripts/check-release-drift.sh`,
    `./scripts/check-release-blockers.sh`.
-2. Land the release-prep PR: CHANGELOG `## [0.1.51]`, `Released Version` docs, version
+2. Confirm `dist-workspace.toml` builds `do-memory-cli` with `turso` and the embedding
+   features; the `v0.2.0` assets shipped with the CLI's default `redb` feature only.
+3. Land the release-prep PR: CHANGELOG `## [0.2.1]`, `Released Version` docs, version
    references.
-3. `./scripts/release-manager.sh ship --execute` (never `gh release create`).
-4. Dogfood the exact released CLI artifact and record the digest/version/parity in
+4. `./scripts/release-manager.sh ship --execute` (never `gh release create`).
+5. Dogfood the exact released CLI artifact and record the digest/version/parity in
    `STATUS/VALIDATION_LATEST.md`.
-5. Bump the workspace to `0.1.52` in a follow-up PR.
+6. Bump the workspace to `0.2.2` in a follow-up PR.
 
 ## History
 

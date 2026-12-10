@@ -1,8 +1,8 @@
 # Codebase Analysis Latest — 2026-11-24
 
-**Branch**: `main` @ `eb076391`
-**Workspace Version**: `0.1.51` (development) · **Released Tag**: `v0.1.50` (`0fe1b89d`)
-**Active Track**: post-`v0.1.50` feature parity (durable episode summaries + retention cleanup across storage, wrappers, sync, CLI, and MCP)
+**Branch**: `main` @ `725136fe`
+**Workspace Version**: `0.2.1` (development) · **Released Tag**: `v0.2.0` (`725136fe`)
+**Active Track**: post-`v0.2.0` closeout (released-CLI dist feature fix; durability dogfood repeated on the next asset)
 
 ## Architecture (as implemented)
 
@@ -21,11 +21,11 @@
 
 | Check | Result |
 |-------|--------|
-| Workspace crates | 9 crates, all synchronized at `0.1.51` |
+| Workspace crates | 9 crates, all synchronized at `0.2.1` |
 | Code execution | `execute_agent_code` fail-closed (no production Wasmtime sandbox) |
 | Serialization | Postcard in production (`do-memory-storage-redb`) |
 | Plan validators | `validate-plans.sh --all` green |
-| Harness | `v0.7.0` pin; compat + doctrine probes green |
+| Harness | `v0.10.0` pin; compat + doctrine probes green |
 | Storage backends | Turso + redb + wrappers (`ResilientStorage`, `CachedTursoStorage`) capability checks green; no faked durable success |
 | Summaries & retention | `supports_episode_summaries` and `supports_episode_cleanup` implemented and wired through storage, sync, CLI (`episode view`, `episode cleanup`), and MCP (`get_episode`, `cleanup_episodes`) |
 | Tests | nextest suite green in the verification set; doctests via `cargo test --doc` |

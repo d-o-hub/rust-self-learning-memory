@@ -103,3 +103,11 @@ required-features = ["openai"]
 
 [lints]
 workspace = true
+
+# Release binaries are built by cargo-dist (`dist-workspace.toml`), which otherwise
+# builds this package with its default features. The default is `redb` only, so the
+# published `do-memory-cli` assets had no Turso backend and no embedding provider and
+# could not pass the mandatory released-CLI dogfood (ACT-425). `features` is
+# package-local dist config, so this cannot leak into the sibling example binaries.
+[package.metadata.dist]
+features = ["full"]

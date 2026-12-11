@@ -7,8 +7,8 @@
   retention cleanup are implemented end-to-end across core, storage backends and wrappers,
   storage sync, CLI (`episode view`, `episode cleanup`, `storage sync`), and MCP
   (`get_episode`, `cleanup_episodes`), and the adaptive-discovery candidate window is bounded.
-  **Open action**: the `dist-workspace.toml` feature fix for the released CLI.
-- **Remaining**: the dist feature fix and the upstream-blocked advisories (ACT-404).
+  **Remaining**: the released-asset dogfood repeats at the next release.
+- **Remaining**: the next released-CLI dogfood and the upstream-blocked advisories (ACT-404).
 - **Archive**: `plans/archive/2026-11-consolidation/`
 - **Completed pointer**: `plans/STATUS/archive/2026/` and the archived registers above.
 
@@ -18,7 +18,7 @@
 |----|--------|-------|--------|
 | ACT-404 | Keep the four upstream-blocked advisory families classified with their pinning chains (`rustls`/`rustls-webpki` via libsql/hyper, `lru` via augurs/agentfs, `libsql-sqlite3-parser` with no patch). Re-test only when a chain moves; never open a no-op `libsql 0.10` bump. Revalidated 2026-11-24: `libsql 0.10.0` still resolves `hyper-rustls 0.25 → rustls 0.22.4`; `augurs-changepoint 0.10.3 → rv 0.16.5 → lru 0.9.0`; `agentfs-sdk 0.6.4 → lru 0.12.5` | Dependabot | ⏸ upstream |
 | ACT-424 | Schedule the next release only when cadence or a feature justifies it; run `release-guard` + `release-manager.sh ship --execute` and dogfood the exact artifact | release | ✅ `v0.2.0` shipped 2026-12-09; next not scheduled |
-| ACT-425 | Build `do-memory-cli` release assets with `turso` and the embedding features in `dist-workspace.toml`; the `v0.2.0` binaries carry the default `redb` feature only, so the mandatory released-CLI dogfood cannot run | release | ⏳ open (fix forward; the `v0.2.0` assets stay immutable) |
+| ACT-425 | Build `do-memory-cli` release assets with the full feature set; the `v0.2.0` binaries carry the default `redb` feature only, so the mandatory released-CLI dogfood cannot run | release | ✅ 2026-12-11: `[package.metadata.dist] features = ["full"]` in `memory-cli/Cargo.toml`; a `dist build` artifact passes the dogfood (22/22, Turso sibling present). The published-asset dogfood repeats at the next release |
 
 ## Completed actions (2026-11-22..24 — durable episode summaries, retention CLI/MCP/wrapper parity, discovery window)
 

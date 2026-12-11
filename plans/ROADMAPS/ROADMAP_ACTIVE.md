@@ -17,7 +17,7 @@ post-release bump PR was open when it was written
 | P2 | Harness | Keep the pin, prose, gate contract and skill-evals matrix on one measured version | both probes green against the published binary | ✅ `v0.10.0` (newest upstream release) |
 | P2 | Product | External-consumer example: episodic memory drives adaptive web/source discovery (#1281 + candidate window) | deterministic fixture run + restart fingerprint + self-checking expectations | ✅ 2026-11-24 |
 | P2 | Product | Durable `EpisodeSummary` & retention cleanup (`WG-075`) across core, Turso/redb/wrappers, sync, CLI, and MCP | summaries round-trip and sync; `episode cleanup` CLI and `cleanup_episodes` MCP tool verified | ✅ 2026-11-24 |
-| P1 | Release | Released-CLI dogfood for `v0.2.0` — published assets are redb-only (no Turso backend, no embedding provider), so durability/parity cannot be verified | `dist-workspace.toml` builds `do-memory-cli` with the non-default features; dogfood repeated on the next release asset | ⛔ blocked (the `v0.2.0` tag and assets are immutable; fix forward) |
+| P1 | Release | Released-CLI dogfood for `v0.2.0` — published assets were redb-only (no Turso backend, no embedding provider), so durability/parity could not be verified | package-local dist config builds `do-memory-cli` with `full`; a `dist build` artifact passes the dogfood, and the published asset repeats at the next release | ✅ fixed 2026-12-11 (ACT-425); `v0.2.0` assets stay immutable |
 | P3 | Release | `v0.2.0` shipped; bump the workspace to `0.2.1` in the post-release PR | release + publish chains green; four crates at `0.2.0` | ✅ 2026-12-09 |
 | P3 | Plans | Keep this active set compact; archive completed waves | `validate-plans.sh --all` green; dated root files ≤5 | ✅ 2026-11-24 |
 

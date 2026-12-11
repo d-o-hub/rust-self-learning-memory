@@ -2485,3 +2485,55 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
 - References: `scripts/dogfood-coding-workflow.sh`,
   `memory-cli/src/config/cli_overrides.rs`, `.agents/skills/build-rust/SKILL.md`,
   `.agents/skills/test-runner/SKILL.md`.
+
+## LESSON-098: A published binary carries its package's default features, not the product's (2026-12-11)
+
+- Issue: the mandatory released-CLI dogfood for `v0.2.0` failed with `DO_MEMORY_CLI has no
+  Turso handle ... wrote a redb file where a SQLite sibling was expected` — while the asset's
+  SHA-256 matched GitHub's published digest and `--version` reported `0.2.0`. The two checks
+  the release skill mandates were both green on a binary that could not reach the durable tier.
+- Root cause: `memory-cli`'s default features are `["redb"]`, and cargo-dist builds each
+  package with its own defaults unless package-local config says otherwise. `dist-workspace.toml`
+  declared no `features`, so every published `do-memory-cli` asset was redb-only: no Turso
+  backend, and no embedding provider either (core's default feature set is empty). Nothing in
+  the release chain inspects capabilities — digest and `--version` prove provenance, never
+  capability. This is LESSON-097 one layer out: there the gate reused a stale local binary,
+  here the release itself ships the wrong configuration to users.
+- Why it matters: the defect is invisible to every check that looks at identity, and it silently
+  degrades the product for the only people who matter — users of the downloaded binary. It also
+  does not heal with a re-run: the tag and its assets are immutable, so the fix is always
+  forward-only and the release is incomplete until the next ship.
+- Detection: run `scripts/dogfood-coding-workflow.sh` against the *published* asset (it probes
+  the binary's feature set before testing durability) and treat a capability failure as a
+  release blocker even when the digest matches. A redb-only CLI writes the `redb\x1a\n` magic
+  to the `--db-path` file instead of creating a SQLite sibling beside it.
+- Fix: package-local dist config in `memory-cli/Cargo.toml` —
+  `[package.metadata.dist] features = ["full"]`. Package-local on purpose: a workspace-wide
+  `[dist] features` would break `do-memory-examples`, which declares no features at all. Proved
+  by a real `dist build` (the log compiles `do-memory-storage-turso` and `libsql`) whose
+  artifact then passes the dogfood 22/22, including the durability check.
+- References: `memory-cli/Cargo.toml`, `dist-workspace.toml`,
+  `scripts/dogfood-coding-workflow.sh`, `.agents/skills/release-guard/SKILL.md`,
+  `plans/ACTIONS.md` (ACT-425).
+
+## LESSON-099: A sensor's undeclared timeout is part of the evidence contract (2026-12-11)
+
+- Issue: three full `do-harness verify --set verification` runs ended with
+  `Failed sensors: test` and one with `Failed sensors: quality-gates`, while the work under
+  test was passing — one run sat at 4722/4724 passing tests, and `scripts/quality-gates.sh`
+  measured `ELAPSED_SECONDS=666.90` with `EXIT=0` against a 600 s default.
+- Root cause: `do-harness.toml` declared no `timeout` for either sensor, so the harness default
+  (600 s) applied, and a fresh worktree pays the test-profile compile *inside* that budget
+  (~470 s of the 666.9 s). The evidence artifact records the outcome as `timed out`, which is
+  textually and structurally indistinguishable from a failing assertion.
+- Why it matters: a sentinel red costs a full suite run per attempt, and the tempting repair —
+  re-running `--only <sensor>` until green — leaves a set whose beats come from different runs,
+  which reads as `stale` and is weaker evidence than the red it replaced.
+- Detection: distinguish the two before debugging product code —
+  `grep -E "timed out|panicked|assertion" <verify log>`; then measure the command directly with
+  `/usr/bin/time -f 'ELAPSED_SECONDS=%e'` instead of guessing the budget.
+- Fix: declare measured budgets in `do-harness.toml` (`test = 2400`, `quality-gates = 1800`).
+  They are caps for a local evidence boundary, not targets, and a real failure still fails on
+  its own assertion; CI runs the same commands under its own job budgets and is unaffected.
+- References: `do-harness.toml`, `HARNESS.md`, `scripts/quality-gates.sh`,
+  `agent_docs/running_tests.md`.

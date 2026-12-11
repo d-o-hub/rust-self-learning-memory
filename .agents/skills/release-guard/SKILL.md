@@ -144,7 +144,9 @@ parse-changelog CHANGELOG.md "$VERSION" >/dev/null
 - **Mandatory shipped-CLI dogfood before declaring the release complete:** download
   `do-memory-cli` from this tag's published assets (never substitute a dev build);
   verify its SHA-256 against GitHub's published asset digest and confirm
-  `--version` reports the version matching `vX.Y.Z`; use a fresh temporary
+  `--version` reports the version matching `vX.Y.Z` — those two prove
+  provenance, not capability, so the capability probe is what catches a
+  feature-less asset (LESSON-098); use a fresh temporary
   local database. Follow the `do-memory-cli-ops` cross-process workflow:
   create an episode, log successful steps, and complete it.
   In fresh processes, use `episode view`/`episode list` and `pattern list`/

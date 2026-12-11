@@ -1,9 +1,9 @@
 # GOAP State Snapshot
 
-- **Last Updated**: 2026-12-10
+- **Last Updated**: 2026-12-11
 - **Version**: workspace `0.2.1` (post-release bump; latest published tag `v0.2.0`,
   `725136fe`, GitHub Release published 2026-12-09T20:05:31Z)
-- **Branch**: `main` @ `725136fe` (post-release `0.2.1` development)
+- **Branch**: `main` @ `388ff991` (post-release `0.2.1` development)
 - **Open PRs / issues**: live sources `gh pr list --state open` / `gh issue list --state open`;
   Dependabot group PRs may be open
 - **Active plan**: post-`v0.2.0` closeout. Durable `EpisodeSummary`
@@ -11,26 +11,26 @@
   `do-memory-core`, `TursoStorage` (plus `ResilientStorage` and `CachedTursoStorage`),
   `RedbStorage`, `StorageSynchronizer`, `do-memory-cli` (`episode view`, `episode cleanup`,
   `storage sync`), and `do-memory-mcp` (`get_episode`, `cleanup_episodes`), alongside the
-  adaptive-discovery candidate window expansion (`max(limit * 4, 64)`). Open items are the
-  released-CLI dist feature fix (the `v0.2.0` assets are redb-only, so the mandatory dogfood
-  could not pass) and the upstream-blocked Dependabot advisory set (ACT-404).
+  adaptive-discovery candidate window expansion (`max(limit * 4, 64)`). The released-CLI dist
+  feature fix landed (`memory-cli/Cargo.toml` package dist config, ACT-425), proven on a
+  `dist build` artifact; the published-asset dogfood repeats at the next release. Open items
+  are that repetition and the upstream-blocked Dependabot advisory set (ACT-404).
 - **Register**: [`STATUS/GAP_ANALYSIS_LATEST.md`](STATUS/GAP_ANALYSIS_LATEST.md)
-- **Release**: `v0.2.0` shipped and reached crates.io (core, redb, turso, mcp); the released
-  CLI dogfood is blocked until the dist build enables the non-default features. Next release
-  is not scheduled.
+- **Release**: `v0.2.0` shipped and reached crates.io (core, redb, turso, mcp); its CLI
+  assets were redb-only, so the released-CLI dogfood could not pass. The dist config now builds
+  `full`, and `release-manager next` derives `0.2.1` from the five commits since the tag.
 - **Harness**: pin `v0.10.0` (newest upstream release), measured green; both probes and the
-  compat contract pass. The `test` sensor declares `timeout = 1200` because the suite needs
-  ~10-11 minutes locally.
+  compat contract pass. `test` and `quality-gates` declare measured budgets (2400 s / 1800 s);
+  the undeclared 600 s default read passing suites as `timed out` (LESSON-099).
 - **Archive**: `plans/archive/2026-11-consolidation/`
 
 ---
 
 ## Next queue
 
-- **Release**: no tag planned. The shipped CLI must first be built with `turso` and the
-  embedding features (the `v0.2.0` asset was not). When cadence or a feature justifies it,
-  run `release-guard` + `./scripts/release-manager.sh ship --execute`; released-CLI dogfood
-  remains mandatory.
+- **Release**: no tag planned yet. The shipped CLI now builds with `full`, so the next ship
+  (`0.2.1`) is the one that closes ACT-425 by dogfooding its published asset; when cadence or a
+  feature justifies it, run `release-guard` + `./scripts/release-manager.sh ship --execute`.
 - **Dependabot (ACT-404)**: four upstream families, two lockfiles. Re-test only when the
   pinning chain moves; see `STATUS/GAP_ANALYSIS_LATEST.md`.
 - **ADR lifecycle**: ADR-080/081/082 are Accepted (2026-11-16); stale ADR-028/042/043
@@ -46,7 +46,7 @@
 ```text
 release_current                    = true   (v0.2.0 tagged 2026-12-09 on 725136fe; workspace 0.2.1)
 crates_io_publish_truthful         = true   (0.2.0 published for core/redb/turso/mcp)
-released_cli_dogfood               = false  (0.2.0 digest matched, --version 0.2.0, but the binary is redb-only; dist feature fix outstanding)
+released_cli_dogfood               = false  (0.2.0 digest matched, --version 0.2.0, but the asset was redb-only; dist feature fix landed, the next published asset must pass)
 required_ci_causal                 = true   (ruleset 9591004 requires Codacy + CI / Required; same-run aggregate)
 audit_backlog_registered           = true   (all 22 findings closed; archived 2026-11-15)
 ignored_test_inventory             = true   (159 entries matched; ceiling 200; isolated Turso suite)

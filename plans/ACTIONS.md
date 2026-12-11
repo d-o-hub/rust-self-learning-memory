@@ -1,13 +1,14 @@
 # GOAP Actions Backlog
 
-- **Last Updated**: 2026-11-24
-- **Active plan**: post-`v0.1.50` development (`0.1.51`). The release, publish chain and
-  released-CLI dogfood are green; durable `EpisodeSummary` persistence and `WG-075` episode
+- **Last Updated**: 2026-12-10
+- **Active plan**: post-`v0.2.0` development (`0.2.1`). The release and publish chain are
+  green; the released-CLI dogfood is blocked because the published binaries are redb-only.
+  Durable `EpisodeSummary` persistence and `WG-075` episode
   retention cleanup are implemented end-to-end across core, storage backends and wrappers,
   storage sync, CLI (`episode view`, `episode cleanup`, `storage sync`), and MCP
   (`get_episode`, `cleanup_episodes`), and the adaptive-discovery candidate window is bounded.
-  **No code-side action is open.**
-- **Remaining**: upstream-blocked advisories (ACT-404).
+  **Open action**: the `dist-workspace.toml` feature fix for the released CLI.
+- **Remaining**: the dist feature fix and the upstream-blocked advisories (ACT-404).
 - **Archive**: `plans/archive/2026-11-consolidation/`
 - **Completed pointer**: `plans/STATUS/archive/2026/` and the archived registers above.
 
@@ -16,7 +17,8 @@
 | ID | Action | Owner | Status |
 |----|--------|-------|--------|
 | ACT-404 | Keep the four upstream-blocked advisory families classified with their pinning chains (`rustls`/`rustls-webpki` via libsql/hyper, `lru` via augurs/agentfs, `libsql-sqlite3-parser` with no patch). Re-test only when a chain moves; never open a no-op `libsql 0.10` bump. Revalidated 2026-11-24: `libsql 0.10.0` still resolves `hyper-rustls 0.25 → rustls 0.22.4`; `augurs-changepoint 0.10.3 → rv 0.16.5 → lru 0.9.0`; `agentfs-sdk 0.6.4 → lru 0.12.5` | Dependabot | ⏸ upstream |
-| ACT-424 | Schedule the next release only when cadence or a feature justifies it; run `release-guard` + `release-manager.sh ship --execute` and dogfood the exact artifact | release | ✅ `v0.1.50` shipped 2026-11-16; next not scheduled |
+| ACT-424 | Schedule the next release only when cadence or a feature justifies it; run `release-guard` + `release-manager.sh ship --execute` and dogfood the exact artifact | release | ✅ `v0.2.0` shipped 2026-12-09; next not scheduled |
+| ACT-425 | Build `do-memory-cli` release assets with `turso` and the embedding features in `dist-workspace.toml`; the `v0.2.0` binaries carry the default `redb` feature only, so the mandatory released-CLI dogfood cannot run | release | ⏳ open (fix forward; the `v0.2.0` assets stay immutable) |
 
 ## Completed actions (2026-11-22..24 — durable episode summaries, retention CLI/MCP/wrapper parity, discovery window)
 

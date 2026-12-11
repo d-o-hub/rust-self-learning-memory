@@ -101,10 +101,12 @@ argv = [
   "--exclude",
   "do-memory-test-utils",
 ]
-# The suite needs ~10-11 minutes on a development machine (the e2e CLI workflows alone
-# run 50-95s each), so the 600s default turned a passing suite into a spurious timeout.
-# CI uses nextest directly and is unaffected; this budget is the local evidence boundary.
-timeout = 1200
+# The suite needs 11-20+ minutes on a development machine (the e2e CLI workflows alone run
+# 50-95s each, and a fresh worktree also pays the test-profile compile), so neither the 600s
+# default nor a 1200s cap covered it: measured here, a run reached 4649/4724 passing tests and
+# was still going at 1200s. CI uses nextest directly and is unaffected; this is the local
+# evidence boundary, a cap rather than a target.
+timeout = 2400
 inputs = ["**/*.rs", "memory-core/src/retrieval/cascade/ontology.json", "**/Cargo.toml", "tests/**", ".config/nextest.toml", ".cargo/config.toml"]
 
 # Dedicated CSM feature test suite matching CI csm-tests job (issue #1045).
@@ -384,6 +386,11 @@ inputs = [
 [[sensors]]
 name = "quality-gates"
 argv = ["bash", "-c", "QUALITY_GATE_SKIP_DOCTEST=true QUALITY_GATE_SKIP_LOC=true scripts/quality-gates.sh"]
+# Measured on a cold worktree: 666.9s wall clock, of which ~470s is the test-profile
+# compile (exit 0, 18 tests). The 600s default is therefore under the real cost, and a
+# sentinel timeout in the evidence artifact is indistinguishable from a real failure.
+# CI runs the same script with its own job budget and is unaffected.
+timeout = 1800
 inputs = ["**/*.rs", "memory-core/src/retrieval/cascade/ontology.json", "**/Cargo.toml", "tests/**", "benches/**", "scripts/quality-gates.sh", ".cargo/config.toml"]
 
 # LESSON (SonarCloud "Duplication on New Code", PRs #1358 / #1360 / #1361): the gate

@@ -21,11 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   harness skill and the `skill-evals.yml` matrix). `0.10.0` declares no breaking changes and
   needs no pack migration. It also reports a stale binary instead of trusting it, and its
   `pre-commit` hook refuses a commit made on a protected branch.
-- The `test` sensor now declares `timeout = 1200` (`do-harness.toml`). The suite needs
-  ~10-11 minutes on a development machine — the e2e CLI workflow tests alone run 50-95 s
-  each — so the 600 s default reported a passing suite as `timed out`, which is
-  indistinguishable from a real failure in the evidence artifact. CI runs nextest directly
-  and is unaffected by this budget.
+- The slow sensors now declare budgets their measured cost fits (`do-harness.toml`): `test`
+  gets `timeout = 2400` and `quality-gates` gets `timeout = 1800`. The suite needs 11-20+
+  minutes on a development machine (the e2e CLI workflow tests alone run 50-95 s each, and a
+  fresh worktree also pays the test-profile compile), and `quality-gates` measured 666.9 s
+  cold, so the 600 s default — and a 1200 s cap for `test` — reported passing work as
+  `timed out`, which the evidence artifact cannot distinguish from a real failure. CI runs
+  nextest directly and is unaffected by these budgets.
 
 ## [0.2.0] - 2026-11-30
 

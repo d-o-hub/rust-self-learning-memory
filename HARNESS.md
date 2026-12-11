@@ -43,6 +43,11 @@ newest upstream release and the number tracked in `scripts/do-harness-version.tx
 - `feedback`: `fmt`, `loc`, `check`, `commit-ci-tokens`, `agents-md-ids` (fast local edit loop)
 - `verification`: `fmt`, `check`, `clippy`, `loc`, `deny`, `lockfile-sync`, `changelog-headings`, `shell-counters`, `lesson-distillation`, `commit-ci-tokens`, `agents-md-ids`, `merge-method`, `release-blockers`, `harness-compat`, `harness-doctrine`, `docs`, `test`, `csm-feature`, `ignored-tests`, `lint-suppressions`, `yaml-frontmatter`, `storage-backend-capabilities`, `quality-gates`, `test-fixture-duplication` (canonical local evidence boundary)
 
+A sensor that declares no `timeout` inherits 600 s, and a fresh worktree pays the compile
+inside that budget: `test` and `quality-gates` therefore declare measured budgets (2400 s and
+1800 s). A `timed out` result is a sentinel, not a failing assertion — check which one you are
+looking at before debugging the code (LESSON-099).
+
 The same two probes are measured green against that published release, which is what
 `pin` and `validated_through` in `scripts/do-harness-version.txt` both record: only the
 latest upstream release is used here, so the two numbers stay the same. The

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Released `do-memory-cli` binaries are now built with the package's `full` feature set via
+  package-local cargo-dist config (`memory-cli/Cargo.toml` → `[package.metadata.dist]`), so a
+  published asset carries the Turso backend and the embedding providers. Every asset up to and
+  including `v0.2.0` was built with the default `redb` feature only, which is why the mandatory
+  released-CLI dogfood could not run against it (ACT-425); the fix is proven on a `dist build`
+  artifact and repeats on the next release's published asset.
+
 ### Changed
 - The tracked do-harness pin moves to the newest upstream release, `v0.10.0`
   (`scripts/do-harness-version.txt`, plus the prose pins in `AGENTS.md`, `HARNESS.md`, the

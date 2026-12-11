@@ -1,10 +1,9 @@
 # Active Development Roadmap
 
-**Last Updated**: 2026-12-10
-**Released Version**: v0.2.0 (`725136fe`, GitHub Release 2026-12-09T20:05:31Z, 37 assets; all
-four registered crates verified at `0.2.0` on crates.io)
-**Workspace Version**: 0.2.1 (post-release development bump)
-**Branch**: `main` @ `725136fe`
+**Last Updated**: 2026-12-11
+**Released Version**: v0.2.1 (release preparation; tag and publication pending green main CI)
+**Workspace Version**: 0.2.1 (release preparation)
+**Branch**: `main` @ `a28f703e`
 **Open PRs / issues**: `gh pr list` / `gh issue list` are the live sources; only this
 post-release bump PR was open when it was written
 

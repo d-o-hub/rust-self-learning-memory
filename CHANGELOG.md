@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
 ### Fixed
 - Released `do-memory-cli` binaries are now built with the package's `full` feature set via
   package-local cargo-dist config (`memory-cli/Cargo.toml` → `[package.metadata.dist]`), so a

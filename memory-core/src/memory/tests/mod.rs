@@ -2,6 +2,7 @@
 //!
 //! This module contains integration tests for the memory system.
 
+mod episode_read_tests;
 pub mod episode_tests;
 mod hybrid_retrieval_tests;
 pub mod lazy_loading_tests;

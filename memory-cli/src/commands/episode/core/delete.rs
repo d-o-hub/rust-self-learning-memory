@@ -1,5 +1,6 @@
 //! Episode deletion command
 
+use super::errors::deletion_error;
 use crate::config::Config;
 use crate::output::OutputFormat;
 use do_memory_core::SelfLearningMemory;
@@ -48,18 +49,18 @@ async fn delete_episode_by_id(
     memory: &SelfLearningMemory,
     episode_id: Uuid,
 ) -> anyhow::Result<DeletionResult> {
-    match memory.get_episode(episode_id).await {
-        Ok(_) => {
-            memory.delete_episode(episode_id).await?;
+    // The core deletion probe owns the "unknown id vs failed backend" decision: it
+    // refuses a missing episode before any tier delete and returns the backend's
+    // own error when a probe fails (issues #1328, #1380), so a storage fault is
+    // never reported as a deleted or missing episode here.
+    memory
+        .delete_episode(episode_id)
+        .await
+        .map_err(|e| deletion_error(&episode_id.to_string(), e))?;
 
-            Ok(DeletionResult {
-                success: true,
-                episode_id: episode_id.to_string(),
-                message: format!("Successfully deleted episode: {}", episode_id),
-            })
-        }
-        Err(_) => {
-            anyhow::bail!("Episode not found: {}", episode_id);
-        }
-    }
+    Ok(DeletionResult {
+        success: true,
+        episode_id: episode_id.to_string(),
+        message: format!("Successfully deleted episode: {}", episode_id),
+    })
 }

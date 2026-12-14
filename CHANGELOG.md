@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- An episode read that fails is no longer reported as a missing episode (issue #1380).
+  `SelfLearningMemory::get_episode` returns `Error::NotFound` only when every configured tier
+  confirmed absence; when nothing could serve the record and a read failed, the first failing
+  tier's own error is returned. `episode view`, `episode complete` and `episode delete` name the
+  failed operation instead of printing "Episode not found", and `episode delete` relies on the
+  core deletion probe, so an unknown ID still deletes nothing and a failed probe cannot
+  authorize a write.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

@@ -1,5 +1,6 @@
 //! View episode command implementation
 
+use super::errors::lookup_error;
 use crate::config::Config;
 #[cfg(feature = "turso")]
 use crate::output::Output;
@@ -23,7 +24,7 @@ pub async fn view_episode(
     let episode = memory
         .get_episode(episode_uuid)
         .await
-        .map_err(|e| anyhow::anyhow!("Episode not found {}: {}", episode_id_str, e))?;
+        .map_err(|e| lookup_error(&episode_id_str, e))?;
 
     let summary = memory
         .get_episode_summary(episode_uuid)

@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together.
 
 ### Fixed
+- `backup create` and its preview now fail when the authoritative store holds a learned pattern
+  the backend cannot decode, instead of publishing an archive that silently omits it
+  (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it
+  refused — key and cause, never the stored bytes — while `get_all_patterns` keeps skipping an
+  unreadable row so interactive listing still answers (#831). redb implements the strict scan;
+  Turso needs no change because its read either decodes or fails. A refused export leaves an
+  existing archive untouched.
 - An episode read that fails is no longer reported as a missing episode (issue #1380).
   `SelfLearningMemory::get_episode` returns `Error::NotFound` only when every configured tier
   confirmed absence; when nothing could serve the record and a read failed, the first failing

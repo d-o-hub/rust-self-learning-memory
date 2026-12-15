@@ -343,8 +343,8 @@ pub use security::audit::{
     AuditOutput, AuditResult,
 };
 pub use storage::{
-    DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, StorageBackend, StorageBackendCapabilities,
-    SyncWatermarkBackend, apply_query_limit,
+    DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, PatternScan, RejectedPattern, StorageBackend,
+    StorageBackendCapabilities, SyncWatermarkBackend, apply_query_limit,
 };
 pub use types::{
     CloudEvent, ComplexityLevel, ConcurrencyConfig, DualRewardScore, EventEmitter,

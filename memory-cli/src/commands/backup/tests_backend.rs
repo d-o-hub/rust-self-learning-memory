@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use do_memory_core::{
-    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, SelfLearningMemory,
-    StorageBackend, StorageBackendCapabilities, TaskContext, TaskType,
+    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, PatternScan,
+    RejectedPattern, SelfLearningMemory, StorageBackend, StorageBackendCapabilities, TaskContext,
+    TaskType,
 };
 use uuid::Uuid;
 
@@ -33,6 +34,8 @@ enum Behaviour {
     PagedQueryFails,
     /// Paged query works and the store is empty.
     Empty,
+    /// The store holds a pattern row the backend cannot decode.
+    UnreadablePattern,
 }
 
 struct Stub {
@@ -111,7 +114,7 @@ impl StorageBackend for Stub {
             Behaviour::PagedQueryFails => {
                 Err(Error::Storage("stub paged query failed".to_string()))
             }
-            Behaviour::Empty => Ok(Vec::new()),
+            Behaviour::Empty | Behaviour::UnreadablePattern => Ok(Vec::new()),
             Behaviour::RepeatsTheSamePage => {
                 let mut repeated = episode();
                 repeated.episode_id = Uuid::nil();
@@ -158,6 +161,17 @@ impl StorageBackend for Stub {
         ids: &[String],
     ) -> do_memory_core::Result<Vec<Option<Vec<f32>>>> {
         Ok(vec![None; ids.len()])
+    }
+
+    async fn scan_all_patterns(&self) -> do_memory_core::Result<PatternScan> {
+        let mut scan = PatternScan::new();
+        if self.behaviour == Behaviour::UnreadablePattern {
+            scan.rejected.push(RejectedPattern::new(
+                "stale-row",
+                "postcard: unexpected end of input",
+            ));
+        }
+        Ok(scan)
     }
 }
 
@@ -376,5 +390,66 @@ async fn the_double_answers_every_implemented_method() {
             .await
             .expect("get embeddings"),
         vec![None]
+    );
+    assert!(
+        stub.scan_all_patterns()
+            .await
+            .expect("scan patterns")
+            .is_complete(),
+        "a backend that decoded every row reports a complete scan"
+    );
+}
+
+#[tokio::test]
+async fn an_export_and_a_preview_both_refuse_a_pattern_the_backend_cannot_decode() {
+    for dry_run in [true, false] {
+        let error = plan_create(
+            &memory_with(stub(Behaviour::UnreadablePattern)),
+            &Config::default(),
+            scratch().join("backup.json"),
+            BackupFormat::Json,
+            false,
+            dry_run,
+        )
+        .await
+        .expect_err("an incomplete read must not be reported as a backup");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("stale-row"),
+            "the refused row is named (dry_run={dry_run}): {message}"
+        );
+        assert!(
+            message.contains("could not be read"),
+            "unexpected error (dry_run={dry_run}): {message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_pattern_leaves_an_earlier_archive_untouched() {
+    let dir = scratch();
+    let archive = dir.join("backup.json");
+    std::fs::write(&archive, "precious").expect("write existing archive");
+
+    plan_create(
+        &memory_with(stub(Behaviour::UnreadablePattern)),
+        &Config::default(),
+        archive.clone(),
+        BackupFormat::Json,
+        false,
+        false,
+    )
+    .await
+    .expect_err("the export refuses an incomplete read");
+
+    assert_eq!(
+        std::fs::read_to_string(&archive).expect("existing archive survives"),
+        "precious",
+        "a refused export must not replace a good archive"
+    );
+    assert_eq!(
+        std::fs::read_dir(&dir).expect("list directory").count(),
+        1,
+        "and it leaves no staging file behind"
     );
 }

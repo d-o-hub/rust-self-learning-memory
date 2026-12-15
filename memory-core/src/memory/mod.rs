@@ -56,6 +56,7 @@ pub mod durable_write_queue;
 pub mod embedding_activation;
 mod episode;
 mod episode_deletion;
+mod episode_read;
 mod eviction;
 mod feedback_revision;
 pub mod filters;

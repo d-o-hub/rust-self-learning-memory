@@ -176,8 +176,8 @@ fn a_header_only_jsonl_archive_decodes_as_an_empty_store() {
         .expect("the envelope survives the round trip");
     assert_eq!(header.episode_count, 0);
     assert_eq!(header.pattern_count, 0);
-    assert!(decoded.episodes.is_empty());
-    assert!(decoded.patterns.is_empty());
+    assert_eq!(decoded.episodes.len(), 0, "an empty store has no episodes");
+    assert_eq!(decoded.patterns.len(), 0, "an empty store has no patterns");
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn decode_keeps_accepting_a_legacy_envelope_without_patterns() {
         decoded.header.is_none(),
         "a legacy file carries no envelope"
     );
-    assert!(decoded.episodes.is_empty());
+    assert_eq!(decoded.episodes.len(), 0, "an empty store has no episodes");
 }
 
 #[tokio::test]

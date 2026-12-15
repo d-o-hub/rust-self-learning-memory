@@ -44,7 +44,16 @@ then it needs conflict surgery — and a rescued diff stops applying at all
 stranded this way in one session (LESSON-093).
 
 ## Feedback Sensors
-Pinned harness version: `v0.10.0` (the newest upstream release). Signal sets defined in `do-harness.toml`:
+Pinned harness version: `v0.11.0` (the newest upstream release).
+The full command surface — every subcommand grouped by workflow phase, with the
+generated reference for flags and defaults — lives in [`HARNESS.md`](../../../HARNESS.md)
+§ CLI Map and [`docs/cli.md`](../../../docs/cli.md). Reach for it before inventing a
+script: `sync`/`status` for priming, `explain`/`revalidate` for selection,
+`loc`/`split`/`sensor` while implementing, `verify`/`report`/`metrics`
+for evidence, `pr`/`ci-explain`/`helpers` for the PR, `release`/`audit-chain`/`dora`
+for shipping, `cleanup`/`maintenance`/`doctor` for upkeep, and
+`trace`/`distill`/`learn`/`overlap`/`eval` for steering. `docs sync` gates the
+generated reference; `hook install` stays forbidden here. Signal sets defined in `do-harness.toml`:
 
 | Signal Set / Mode | Command | Stage |
 |-------------------|---------|-------|

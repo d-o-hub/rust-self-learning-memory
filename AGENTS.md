@@ -21,6 +21,14 @@ Rust/Tokio episodic-memory workspace: `do-memory-core`, `do-memory-storage-turso
 | Release cadence | `./scripts/release-cadence-manager.sh` |
 | Disk cleanup | `./scripts/clean-artifacts.sh [quick\|standard\|full]` |
 | Harness | `do-harness verify --set verification --strict --record && do-harness status --set verification` · `do-harness doctor` |
+| Harness CLI map | [`HARNESS.md`](HARNESS.md) § CLI Map · [`docs/cli.md`](docs/cli.md) (generated) | every subcommand, routed by workflow phase |
+| Harness guides lint | `do-harness lint` | skills/guides that no sensor routes |
+| LOC invariant | `do-harness loc --strict` | 500-LOC ceiling report |
+| Disk / checkout cleanup | `do-harness cleanup` · `./scripts/clean-artifacts.sh` | reclaim build output and orphaned checkouts |
+| PR analysis (offline) | `do-harness pr <PR>` | deterministic, read-only |
+| CI failure explanation | `do-harness ci-explain <run>` | failures with local repro commands |
+| Harness docs gate | `do-harness docs sync` | generated blocks still match the pinned CLI |
+| Harness state maintenance | `do-harness maintenance` | prune beats, compact the state DB |
 
 ## Skill + CLI Pattern (CRITICAL)
 
@@ -95,7 +103,10 @@ assert checks which do not exist (LESSON-063, LESSON-079).
 
 ## Dev Harness (do-harness)
 
-Pinned harness version: `v0.10.0` (newest upstream release), tracked in `scripts/do-harness-version.txt`.
+Pinned harness version: `v0.11.0` (newest upstream release, no breaking changes
+from `v0.10.0`; measured with `./scripts/check-do-harness-compat.sh
+--bin <installed>` and `./scripts/check-do-harness-doctrine.sh --bin
+<installed>`, both green), tracked in `scripts/do-harness-version.txt`.
 Sensors in `do-harness.toml` map to `HARNESS.md`; compat requires the installed binary and routing-doc prose to match this pin. Use only the latest release; raise the pin only with a recorded compat run.
 
 `do-harness.toml` defines two explicit signal sets:

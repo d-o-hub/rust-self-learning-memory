@@ -10,6 +10,7 @@ pub mod compact_handoff;
 pub mod complete;
 pub mod create;
 pub mod delete;
+mod errors;
 pub mod filter;
 pub mod list;
 pub mod log_step;

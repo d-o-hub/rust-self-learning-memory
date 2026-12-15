@@ -420,6 +420,7 @@ async fn main() -> anyhow::Result<()> {
 | [Database Schema](agent_docs/database_schema.md) | Data structures and relationships |
 | [Communication Patterns](agent_docs/service_communication_patterns.md) | Inter-service communication |
 | [Agent Docs Index](agent_docs/README.md) | Workflow docs and high-impact reference files |
+| [do-harness CLI reference](docs/cli.md) | Every subcommand of the pinned harness CLI the coding workflow runs |
 
 ### Crate Documentation
 
@@ -430,6 +431,116 @@ async fn main() -> anyhow::Result<()> {
 | [do-memory-cli](memory-cli/README.md) | Command-line interface |
 | [do-memory-storage-turso](memory-storage-turso/README.md) | Turso/libSQL storage backend |
 | [do-memory-storage-redb](memory-storage-redb/README.md) | redb cache backend |
+
+## Harness CLI
+
+`docs/cli.md` is the full reference for the pinned `do-harness` binary this
+repository's workflow runs; it is generated from the CLI definitions, and the
+table below is its command index.
+
+<!-- BEGIN GENERATED: cli-commands -->
+| Command | Description |
+| --- | --- |
+| `version [OPTIONS]` | Print CLI version information — flags: `--format <FORMAT>` |
+| `verify [OPTIONS]` | Run computational sensors (alias: `check`) — flags: `--fail-fast`, `--format <FORMAT>`, `--simulate`, `--set <SET>`, `--changed`, `--since <REF>`, `--only <SENSOR>`, `--exclude <SENSOR>`, `--jobs <N>`, `--workspaces <GLOB>`, `--unchanged <MODE>`, `--record`, `--task <ID>`, `--global`, `--evidence <FILE>`, `--strict`, `--bless`, `--approver <NAME>` |
+| `migrate [OPTIONS]` | Migrate do-harness.toml to the current configuration schema — flags: `--diff`, `--write`, `--format <FORMAT>` |
+| `list [OPTIONS]` | List sensor names (alias: `ls`) — flags: `--sets`, `--format <FORMAT>` |
+| `revalidate [OPTIONS]` | Report which scenarios, sensors, and checks an observed change invalidates, without running anything — flags: `--set <SET>`, `--input <FILE>`, `--changed`, `--since <REF>`, `--format <FORMAT>` |
+| `explain [OPTIONS]` | Explain which sensors the current change selects, without running them — flags: `--set <SET>`, `--changed`, `--since <REF>`, `--format <FORMAT>` |
+| `lint [OPTIONS]` | Lint the feedforward guides (AGENTS.md and skills) against the sensors — flags: `--format <FORMAT>` |
+| `status [OPTIONS]` | Report verification evidence freshness without running sensors — flags: `--set <SET>`, `--evidence <FILE>`, `--since <REF>`, `--format <FORMAT>` |
+| `sync [OPTIONS]` | Refresh `origin/main` and reconcile the local `main` branch (alias: `latest-main`) — flags: `--switch`, `--read-only`, `--reset-diverged`, `--status`, `--format <FORMAT>` |
+| `pr no-effect [OPTIONS] [PR]` | Report the prospective merge impact of a PR or revision range — flags: `--base <REV>`, `--head <REV>`, `--no-fetch`, `--format <FORMAT>` |
+| `pr review [OPTIONS] [PR]` | Emit the semantic residual: changed units evidence could not prove — flags: `--base <REV>`, `--head <REV>`, `--recompute`, `--view <VIEW>`, `--format <FORMAT>` |
+| `pr ready [OPTIONS] <PR>` | Check whether a pull request is ready to merge: merge state, CI checks, and review conversations (aliases: `readiness`, `check`) — flags: `--expected-receipt <FILE>`, `--format <FORMAT>` |
+| `pr approve-runs [OPTIONS] --branch <BRANCH>` | Approve the held workflow runs of a release pull request; anything outside the release policy (branch, workflow, actor) is listed and left for human review — flags: `--branch <BRANCH>`, `--format <FORMAT>` |
+| `pr checks [OPTIONS] <PR>` | Classify a pull request's CI checks and commit statuses; fail closed on unknown — flags: `--format <FORMAT>` |
+| `pr waivers [OPTIONS] --lcov <PATH> [PR]` | Classify patch-coverage residue: waivable classes and lines needing tests — flags: `--base <REV>`, `--head <REV>`, `--patch <PATH>`, `--lcov <PATH>`, `--since <PATH>`, `--strip-prefix <PREFIX>`, `--format <FORMAT>` |
+| `pr disposition [OPTIONS] --decision <DECISION> --head <HEAD> --reason <REASON> <PR> <ITEM_REF>` | Record a structured disposition for a review, thread, comment, or finding — flags: `--decision <DECISION>`, `--head <HEAD>`, `--reason <REASON>`, `--evidence <EVIDENCE>`, `--format <FORMAT>` |
+| `pr findings [OPTIONS] <PR>` | Collect and classify findings (annotations, code scanning, artifacts) and track issues — flags: `--issues <ISSUES>`, `--format <FORMAT>` |
+| `pr sweep [OPTIONS]` | Orchestrate a deterministic, sequential PR sweep (read-only by default) — flags: `--all`, `--pr <PR>`, `--execute`, `--merge`, `--wait <SECONDS>`, `--author-policy <POLICY>`, `--format <FORMAT>` |
+| `pr update-base [OPTIONS] <PR>` | Update a pull request's branch to the latest base without overwriting author work (default is read-only; `--execute` acts only on an authorized own/known-bot head) — flags: `--execute`, `--format <FORMAT>` |
+| `skills suggest [OPTIONS] --query <TEXT>` | Rank skills by relevance to a query using metadata only — flags: `--query <TEXT>`, `--limit <N>`, `--format <FORMAT>` |
+| `skills drift [OPTIONS]` | Check manifest-managed shared skills against their pinned digests — flags: `--manifest <FILE>`, `--strict`, `--format <FORMAT>` |
+| `skills docs [OPTIONS]` | Check that `docs/skills.md` documents exactly the skills in the tree; `--fix` rebuilds the catalog table — flags: `--fix`, `--format <FORMAT>` |
+| `skills refresh-validator [OPTIONS]` | Replace only the installed skill-creator structure validator |
+| `init-db [OPTIONS]` | Apply pending database migrations — flags: `--check`, `-y, --yes` |
+| `seed [OPTIONS]` | Seed invariants from plans/invariants.json — flags: `--prune` |
+| `init [OPTIONS]` | Scaffold a harness workspace in a target directory — flags: `--language <LANG>`, `--force`, `--format <FORMAT>`, `--no-seed`, `--minimal`, `--no-gitignore`, `--inspect` |
+| `setup web [OPTIONS]` | Bootstrap the web audit pack: check the playwright/@axe-core/playwright/ lighthouse peer dependencies, install what is missing, and patch `do-harness.toml` with the `WEB_AUDIT_*` environment block — flags: `-y, --yes` |
+| `task export [OPTIONS]` | Write the task list to plans/tasks.json or specified output — flags: `--stdout`, `--format <FORMAT>` |
+| `task import [OPTIONS]` | Validate plans/tasks.json against the state database — flags: `--file <FILE>`, `--check` |
+| `task list [OPTIONS]` | Print tasks from the state database — flags: `--status <STATUS>`, `--method <METHOD>`, `--parent <ID>`, `--format <FORMAT>` |
+| `task show [OPTIONS] <ID>` | Show details for a specific task — flags: `--format <FORMAT>` |
+| `task context [OPTIONS] <ID>` | Assemble a bounded, read-only resume context for a task — flags: `--format <FORMAT>`, `--max-bytes <N>` |
+| `task add [OPTIONS] <TITLE>` | Add a task in `pending` state — flags: `--method <METHOD>`, `--parent <ID>`, `--precondition <PRECONDITION>` |
+| `task advance [OPTIONS] <ID>` | Advance the task's subtask pointer |
+| `task done [OPTIONS] <ID>` | Mark a task done once its sensor-gated subtasks have passed |
+| `task fail [OPTIONS] <ID>` | Mark a task failed |
+| `task remove [OPTIONS] <ID>` | Remove or cancel a task |
+| `trace add [OPTIONS] --session <SESSION>` | Record a trace of an executed command and its resolution — flags: `--session <SESSION>`, `--task <ID>`, `--command <COMMAND>`, `--error-diff <ERROR_DIFF>`, `--resolution-steps <RESOLUTION_STEPS>` |
+| `trace list [OPTIONS] --session <SESSION>` | Print traces for a session — flags: `--session <SESSION>`, `--format <FORMAT>` |
+| `trace find [OPTIONS] --query <TEXT>` | Find recorded traces by a literal fragment of a command, error, or resolution — flags: `--query <TEXT>`, `--limit <N>`, `--format <FORMAT>` |
+| `trace sessions [OPTIONS]` | List distinct trace session identifiers — flags: `--format <FORMAT>` |
+| `distill [OPTIONS]` | Extract a heuristic from a resolved trace into a skill. Review output against the anti-AI-slop checklist (.agents/skills/skill-creator/references/anti_ai_slop.md) — flags: `--skill <SKILL>`, `--pattern <PATTERN>`, `--description <DESCRIPTION>`, `--from-trace <ID>`, `--from-strikes`, `--min-strikes <N>`, `--task <ID>`, `--to-fixture`, `--format <FORMAT>` |
+| `errors list [OPTIONS]` | List fail-fast error signatures (prefixed with `sensor:`) — flags: `--task <ID>`, `--scope <SCOPE>`, `--format <FORMAT>` |
+| `errors clear [OPTIONS]` | Clear fail-fast error signatures (`--sensor sensor:<name>`) — flags: `--sensor <SENSOR>`, `--task <ID>`, `--scope <SCOPE>`, `--force` |
+| `loc [OPTIONS] [PATH]...` | Report line-of-code state for the 500-LOC invariant — flags: `--dir <DIR>`, `--ext <EXT>`, `--format <FORMAT>`, `--warn`, `--strict` |
+| `split [OPTIONS] <FILE>` | Extract a large top-level item into a sibling module — flags: `--target <NAME>` |
+| `helpers commitlint [OPTIONS]` | Enforce conventional commits with lowercase subjects (commitlint sensor) — flags: `--message <FILE>`, `--count <N>`, `--range <REV-RANGE>` |
+| `helpers deps [OPTIONS]` | Dependency-direction and cargo-deny gate (deps sensor) |
+| `helpers audit [OPTIONS] [-- <ARGS>...]` | `RustSec` advisory scan via cargo-audit (audit sensor) |
+| `helpers magic-numbers [OPTIONS]` | Numeric literals that carry meaning must be named constants (magic-numbers sensor) — flags: `--limit <N>` |
+| `eval [OPTIONS]` | Validate skill structure and benchmark skill evals — flags: `--skill <SKILL>`, `--bless`, `--list-skills`, `--fail-fast`, `--format <FORMAT>`, `--approver <NAME>`, `--no-lift`, `--agent-cmd <COMMAND>`, `--agent-timeout <SECS>`, `--strict-fixtures`, `--trials <N>` |
+| `hook install [OPTIONS]` | Write pre-commit and pre-push hooks into `.git/hooks/` — flags: `--force` |
+| `hook uninstall [OPTIONS]` | Remove managed hooks, leaving foreign hook files untouched |
+| `hook status [OPTIONS]` | Show whether the managed hooks and release binary are present — flags: `--format <FORMAT>` |
+| `hook diff [OPTIONS]` | Show diff between installed hooks and current templates |
+| `hook guard [OPTIONS]` | Refuse a commit on a protected branch (run by the pre-commit hook) |
+| `doctor [OPTIONS] [COMMAND]` | Run diagnostic checks on binary resolution and git hook health — flags: `--format <FORMAT>`, `--strict`, `--client-profile <FILE>`, `--client-probe` |
+| `doctor pr-policy [OPTIONS]` | Check repository PR merge policy against configured expectations — flags: `--format <FORMAT>` |
+| `metrics [OPTIONS] [COMMAND]` | Report harness trends: sensor stats, strikes, eval pass-rate history — flags: `--format <FORMAT>`, `--sensor <SENSOR>`, `--skill <SKILL>`, `--since <UNIX_SECONDS>`, `--scope <SCOPE>`, `--task <ID>`, `--branch <BRANCH>`, `--all` |
+| `metrics pr [OPTIONS] --repo <OWNER/NAME>` | PR-loop measures: time-to-green, pushes per green, waivers, comments, cancelled runs, reruns — flags: `--repo <OWNER/NAME>`, `--since <WINDOW>`, `--limit <N>`, `--recompute`, `--format <FORMAT>` |
+| `metrics tokens [OPTIONS]` | Agent token usage: read one agent CLI's session counters read-only, print the report, and record a metrics event — flags: `--source <SOURCE>`, `--store <PATH>`, `--session <ID>`, `--all`, `--limit <N>`, `--directory <DIR>`, `--out <FILE>`, `--report` |
+| `report [OPTIONS]` | Export recorded sensor executions (durations, exit codes, failures) — flags: `--format <FORMAT>`, `--sensor <SENSOR>`, `--since <UNIX_SECONDS>`, `--until <UNIX_SECONDS>`, `--scope <SCOPE>`, `--task <ID>`, `--branch <BRANCH>`, `--all` |
+| `timeline [OPTIONS]` | Render an offline timeline of saved verification attempts (issue #647) — flags: `--evidence <FILE>`, `--status <FILE>`, `--out <FILE>`, `--format <FORMAT>`, `--capture`, `--client <NAMESPACE>`, `--session <ID>`, `--set <SET>`, `--task <ID>` |
+| `sensor new [OPTIONS] --arg <ARG> <NAME>` | Add a validated `[[sensors]]` entry to do-harness.toml — flags: `--arg <ARG>`, `--when-changed <GLOB>`, `--set <SET>`, `--script <PATH>` |
+| `learn [OPTIONS] --draft` | Draft skill/guide updates from sensors that keep firing (never applies them) — flags: `--draft`, `--days <DAYS>`, `--min-fires <N>`, `--format <FORMAT>` |
+| `overlap [OPTIONS]` | Rank skill pairs by guidance overlap (Tier-2 distinctiveness advisory) — flags: `--threshold <THRESHOLD>`, `--format <FORMAT>` |
+| `maintenance [OPTIONS]` | Prune old beats and compact the state database — flags: `--prune-beats <DAYS>`, `--keep-per-task <N>` |
+| `cleanup [OPTIONS]` | Reclaim build output, checkout worktrees, or orphaned checkouts — flags: `--worktrees`, `--orphans`, `--scan-root <PATH>`, `--rescue <PATH>`, `--apply`, `--unmerged-checkouts`, `--base <REF>`, `--keep <N>`, `--worktree <PATH>`, `--target-dir <PATH>`, `--include-shared`, `--optimistic`, `--format <FORMAT>` |
+| `release status [OPTIONS]` | Report the version, the newest reachable release tag, the commits since it, and the bump the policy table derives — flags: `--ref <REV>`, `--published <TAG[,TAG]>` |
+| `release next [OPTIONS]` | The same derivation as `status`, as `--format text` (the default) or `--format json` for a caller that parses instead of reads — flags: `--ref <REV>`, `--format <FORMAT>`, `--published <TAG[,TAG]>` |
+| `release eligible [OPTIONS] <RELEASE_WORTHY> <BUMP>` | Report whether a derived bump clears the batch threshold: the gate the release workflow consumes before it opens a proposal — flags: `--force`, `--format <FORMAT>` |
+| `release prepare [OPTIONS] <VERSION>` | Apply a version to every file the `[release]` table declares: the workspace version, dependency pins, package manifests, install pins, and the declared lockfile and generated-artifact steps — flags: `--format <FORMAT>`, `--no-lock`, `--no-man` |
+| `release self-test [OPTIONS]` | Hermetic can-fail proofs for the derivation, the batch gate, the version guard, and the sweep: run it in any repository to prove the policy this binary ships still answers that history. Nothing touches the network or the checkout |
+| `release notes compose [OPTIONS] --tag <TAG> --generated <FILE> --out <FILE>` | Compose the release body: a curated header, the Consumer Impact Matrix, the artifact-version table, and the conventional-commit regrouped changelog. Hermetic: every input is a file — flags: `--tag <TAG>`, `--generated <FILE>`, `--out <FILE>`, `--curated <FILE>`, `--impact <FILE>`, `--artifacts <FILE>` |
+| `release notes check [OPTIONS] --tag <TAG> --file <FILE>` | Fail unless the release body carries the sections a reader needs — flags: `--tag <TAG>`, `--file <FILE>`, `--format <FORMAT>` |
+| `release notes seed [OPTIONS] <TAG> [FILE]` | Write the curated-header stub for one release, byte-identical to the template: the repository's `.github/release-notes-template.md` when it exists, otherwise the copy embedded in the binary. An existing file is never overwritten |
+| `release notes self-test [OPTIONS]` | Hermetic can-fail proofs: composition, regrouping, and every refusal — flags: `--format <FORMAT>` |
+| `docs sync [OPTIONS]` | Compare the generated documentation blocks with the CLI definitions; `--write` rewrites the fixable ones in place — flags: `--check`, `--write` |
+| `docs links [OPTIONS]` | Check that every maintained document's local links and anchors resolve — flags: `--contracts <FILE>`, `--mode <MODE>` |
+| `docs examples [OPTIONS]` | Verify every documented example against its fixture contract |
+| `docs pins [OPTIONS]` | Check that every documented install pin matches the workspace version — flags: `--contracts <FILE>`, `--format <FORMAT>` |
+| `invariants check [OPTIONS]` | Verify every decision header in `plans/invariants.json` — its required fields, its referenced scripts, and its invariant text — flags: `--format <FORMAT>` |
+| `compliance [OPTIONS]` | Print compliance mapping to OWASP Agentic Top 10, NIST AI RMF, and EU AI Act — flags: `--framework <FRAMEWORK>`, `--format <FORMAT>` |
+| `audit-chain [OPTIONS]` | Recompute workflow event hash chain and report first divergence — flags: `--format <FORMAT>` |
+| `dora [OPTIONS]` | Derive DORA deployment metrics from git history (deterministic, read-only) — flags: `--days <DAYS>`, `--format <FORMAT>`, `--record`, `--source <SOURCE>`, `--now <UNIX_SECONDS>` |
+| `ci-explain [OPTIONS] <RUN_ID>` | Explain a CI run's failures and cancellations with local repro commands (alias: `ci`) — flags: `--format <FORMAT>` |
+| `completions [OPTIONS] <SHELL>` | Generate shell completions |
+| `man [OPTIONS] <DIR>` | Generate man page documentation |
+| `feedback draft [OPTIONS] --repo <OWNER/REPO>` | Generate a local feedback draft from recurring or severe failure evidence — flags: `--repo <OWNER/REPO>`, `--days <DAYS>`, `--min-fires <N>`, `--out <FILE>`, `--format <FORMAT>` |
+| `feedback submit [OPTIONS] --draft <FILE>` | Explicitly submit a feedback draft — flags: `--draft <FILE>`, `--repo <OWNER/REPO>`, `--yes` |
+| `feedback auto [OPTIONS] --repo <OWNER/REPO>` | Fully automated end-to-end feedback generation, deduplication, and submission — flags: `--repo <OWNER/REPO>`, `--days <DAYS>`, `--min-fires <N>`, `--format <FORMAT>` |
+| `feedback report [OPTIONS] --error <TEXT>` | File a defect report against the tool's own repository — flags: `--repo <OWNER/REPO>`, `--error <TEXT>`, `--log <FILE>`, `--warning`, `--yes`, `--format <FORMAT>` |
+| `job run [OPTIONS] --spec <FILE>` | Run an explicitly authorized unattended job from a spec — flags: `--spec <FILE>`, `--resume`, `--format <FORMAT>` |
+| `job status [OPTIONS]` | Report durable job receipts without running anything — flags: `--id <ID>`, `--format <FORMAT>` |
+| `design-review run [OPTIONS] --design-doc <FILE> --record-out <FILE> --objective <TEXT> --proposed-contract <TEXT>` | Assemble a frozen packet from a design document, launch one fresh reviewer process, and record the sanitized outcome — flags: `--design-doc <FILE>`, `--revision <REV>`, `--record-out <FILE>`, `--review-id <ID>`, `--packet-out <FILE>`, `--objective <TEXT>`, `--intended-behavior <TEXT>`, `--constraint <TEXT>`, `--proposed-contract <TEXT>`, `--open-question <TEXT>`, `--source-path <PATH>`, `--test-path <PATH>`, `--doc-path <PATH>`, `--reviewer-command-json <JSON>`, `--parent-marker <MARKER>`, `--limit-timeout <SECS>`, `--limit-findings <N>`, `--limit-output <BYTES>`, `--meta <JSON>` |
+| `design-review dispose [OPTIONS] --record <FILE> --finding-id <ID> --status <STATUS>` | Disposition a recorded finding as confirmed, rejected, or unresolved — flags: `--record <FILE>`, `--finding-id <ID>`, `--status <STATUS>`, `--note <TEXT>` |
+| `design-review bridge [OPTIONS] --handoff-dir <DIR>` | Act as a host file-handoff reviewer bridge: packet on stdin, findings on stdout. Exit 9 with `capability unavailable` on stderr when no findings file appears within the wait — flags: `--handoff-dir <DIR>`, `--max-wait-s <SECS>` |
+
+Global flags: `--root <DIR>`, `--config <FILE>`, `-q, --quiet`, `--output <FILE>`, `--dry-run`.
+<!-- END GENERATED: cli-commands -->
 
 ## Quality Gates
 

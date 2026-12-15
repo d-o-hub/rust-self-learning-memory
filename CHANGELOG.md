@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The full `do-harness` CLI is now part of the coding workflow instead of only its sensor
+  runner. [`docs/cli.md`](docs/cli.md) is the complete command reference, generated from the
+  CLI definitions (`do-harness docs sync`), with the README command index and the
+  `tests/fixtures/cli-contract.json` fixture rendered from the same source; the
+  `harness-compat` job fails when either drifts from the pinned binary. [`HARNESS.md`](HARNESS.md)
+  routes every subcommand by workflow phase, and `AGENTS.md` gains the operational rows
+  (`docs sync`, `lint`, `loc`, `cleanup`, `pr`, `ci-explain`, `maintenance`).
+
+### Changed
+- The tracked harness pin moves to `v0.11.0`, the newest upstream release (no breaking changes
+  from `v0.10.0`), after a measured compat run: `check-do-harness-compat.sh` and
+  `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
+  prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
+  together.
+
 ### Fixed
 - Concurrent `backup create` runs that target the same explicit path no longer overwrite each
   other's staging file (issue #1384). Each invocation stages into a sibling named after its own

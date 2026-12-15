@@ -64,3 +64,86 @@ async fn delete_episode_by_id(
         message: format!("Successfully deleted episode: {}", episode_id),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use do_memory_core::{MemoryConfig, TaskContext, TaskType};
+
+    fn memory() -> SelfLearningMemory {
+        SelfLearningMemory::with_config(MemoryConfig {
+            quality_threshold: 0.0,
+            ..MemoryConfig::default()
+        })
+    }
+
+    async fn started(memory: &SelfLearningMemory) -> Uuid {
+        memory
+            .start_episode(
+                "delete me".to_string(),
+                TaskContext::default(),
+                TaskType::Testing,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn deleting_an_existing_episode_reports_success() {
+        let memory = memory();
+        let id = started(&memory).await;
+
+        delete_episode(
+            id.to_string(),
+            &memory,
+            &Config::default(),
+            OutputFormat::Json,
+            false,
+        )
+        .await
+        .expect("an existing episode is deleted");
+
+        assert!(
+            memory.get_episode(id).await.is_err(),
+            "the episode is gone after a successful delete"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_an_unknown_episode_says_not_found() {
+        // Only a confirmed miss may reach that wording; the mapping itself is
+        // pinned in `super::errors`.
+        let message = delete_episode(
+            "00000000-0000-0000-0000-000000000042".to_string(),
+            &memory(),
+            &Config::default(),
+            OutputFormat::Json,
+            false,
+        )
+        .await
+        .expect_err("an unknown episode is refused")
+        .to_string();
+
+        assert!(message.contains("Episode not found"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_previews_without_deleting() {
+        let memory = memory();
+        let id = started(&memory).await;
+
+        delete_episode(
+            id.to_string(),
+            &memory,
+            &Config::default(),
+            OutputFormat::Human,
+            true,
+        )
+        .await
+        .expect("a preview succeeds");
+
+        assert!(
+            memory.get_episode(id).await.is_ok(),
+            "a preview must not delete anything"
+        );
+    }
+}

@@ -128,3 +128,18 @@ async fn two_failing_tiers_report_the_first_failure_in_read_order() {
         "two failed reads cannot confirm absence; the first failure is reported, got {result:?}"
     );
 }
+
+#[tokio::test]
+async fn a_memory_without_configured_tiers_only_confirms_absence() {
+    // No storage slots: every tier read is an absent slot, which is a confirmed
+    // miss rather than a failure — the case a fallback-only memory relies on.
+    let memory = SelfLearningMemory::new();
+    let missing = Uuid::new_v4();
+
+    let result = memory.get_episode(missing).await;
+
+    assert!(
+        matches!(&result, Err(Error::NotFound(id)) if *id == missing),
+        "an unconfigured tier confirms absence, got {result:?}"
+    );
+}

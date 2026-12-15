@@ -10,3 +10,4 @@ pub mod mod_tests;
 pub mod ranking_guard_tests;
 pub mod retrieval_tests;
 pub mod semantic_tests;
+pub(crate) mod support;

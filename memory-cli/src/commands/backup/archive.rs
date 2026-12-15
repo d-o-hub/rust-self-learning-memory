@@ -197,13 +197,44 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<Archive> {
         bytes.to_vec()
     };
 
-    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&payload) {
-        return from_value(value);
+    // A file with no header and no records is truncated, not empty: accepting it
+    // would let a failed write read as a complete archive (issue #1383).
+    if payload.iter().all(u8::is_ascii_whitespace) {
+        bail!("archive is empty: it holds no header and no records");
     }
 
-    // Line-delimited: an envelope line followed by typed records.
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&payload) {
+        // The whole payload is one JSON value: either the JSON envelope, or the
+        // header line of a JSONL archive whose store held nothing to record. The
+        // advertised counts are what tell an empty store apart from a truncated
+        // one, so a header only decodes when it promises no records.
+        if value.get("episodes").is_some() {
+            return from_value(value);
+        }
+        if value.get("patterns").is_some() {
+            bail!("archive has a `patterns` array but no `episodes` array");
+        }
+        if let Some(header) = parse_header(&value)? {
+            if header.episode_count == 0 && header.pattern_count == 0 {
+                return Ok(Archive {
+                    header: Some(header),
+                    episodes: Vec::new(),
+                    patterns: Vec::new(),
+                });
+            }
+            bail!(
+                "archive envelope advertises {} episode(s) and {} pattern(s) but holds no records",
+                header.episode_count,
+                header.pattern_count
+            );
+        }
+    }
+
+    // Line-delimited: an envelope line followed by typed records. The envelope is
+    // the first line that is neither record, wherever a blank line put it.
     let text = std::str::from_utf8(&payload).context("archive is not valid UTF-8")?;
-    let mut header = None;
+    let mut header: Option<ArchiveHeader> = None;
+    let mut first_line = true;
     let mut episodes = Vec::new();
     let mut patterns = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -213,12 +244,21 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<Archive> {
         }
         let value: serde_json::Value = serde_json::from_str(line)
             .with_context(|| format!("line {} is not valid JSON", index + 1))?;
-        if index == 0 && value.get("episode").is_none() && value.get("pattern").is_none() {
-            header = parse_header(&value)?;
-            continue;
+        if first_line {
+            // The first non-blank line is the envelope candidate. It is optional —
+            // a legacy archive may start with a record — but only the first line
+            // gets that chance, so a stray line later still fails as a record.
+            first_line = false;
+            if value.get("episode").is_none() && value.get("pattern").is_none() {
+                header = parse_header(&value)?;
+                continue;
+            }
         }
         push_record(&value, &mut episodes, &mut patterns)
             .with_context(|| format!("line {}", index + 1))?;
+    }
+    if header.is_none() && episodes.is_empty() && patterns.is_empty() {
+        bail!("archive is empty: it holds no records");
     }
     Ok(Archive {
         header,
@@ -242,7 +282,12 @@ fn from_value(value: serde_json::Value) -> anyhow::Result<Archive> {
         );
     }
     let mut patterns = Vec::new();
-    if let Some(raw_patterns) = value.get("patterns").and_then(serde_json::Value::as_array) {
+    if let Some(raw) = value.get("patterns") {
+        // A present-but-not-an-array `patterns` is malformed, not absent: silently
+        // dropping it would publish an archive the writer never intended (issue #1383).
+        let raw_patterns = raw
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("archive `patterns` is not an array"))?;
         for (index, raw) in raw_patterns.iter().enumerate() {
             patterns.push(
                 serde_json::from_value::<Pattern>(raw.clone()).with_context(|| {

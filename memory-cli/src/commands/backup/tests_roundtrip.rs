@@ -425,3 +425,50 @@ async fn a_failed_export_preserves_an_existing_archive() {
         "precious"
     );
 }
+
+#[tokio::test]
+async fn an_empty_store_round_trips_through_create_verify_and_restore() {
+    // The issue's symptom: `backup create` on an empty store wrote a header-only
+    // JSONL archive that `verify` and `restore` then refused (issue #1383).
+    for format in [BackupFormat::Json, BackupFormat::Jsonl] {
+        let dir = scratch();
+        let backend = redb(&dir, "empty.redb").await;
+        let memory = attached(&backend);
+
+        let created = plan_create(
+            &memory,
+            &Config::default(),
+            dir.clone(),
+            format,
+            false,
+            false,
+        )
+        .await
+        .expect("create from an empty store");
+        assert_eq!(created.episodes_count, 0);
+        assert_eq!(created.patterns_count, 0);
+
+        verify_backup(
+            &memory,
+            &Config::default(),
+            OutputFormat::Json,
+            dir.clone(),
+            created.backup_id.clone(),
+        )
+        .await
+        .expect("an empty archive verifies");
+
+        let restored = plan_restore(
+            &memory,
+            &Config::default(),
+            dir,
+            created.backup_id,
+            false,
+            false,
+        )
+        .await
+        .expect("an empty archive restores");
+        assert_eq!(restored.episodes_planned, 0);
+        assert_eq!(restored.episodes_restored, 0);
+    }
+}

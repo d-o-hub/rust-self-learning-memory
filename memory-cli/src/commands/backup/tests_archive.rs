@@ -156,6 +156,94 @@ fn decode_rejects_records_it_cannot_read() {
     );
 }
 
+#[test]
+fn a_header_only_jsonl_archive_decodes_as_an_empty_store() {
+    // An empty store still writes its envelope, and the header line alone parses
+    // as one JSON value — which used to be routed to the JSON reader and rejected
+    // for having no `episodes` array (issue #1383).
+    let archive = Archive::new(
+        Uuid::new_v4(),
+        BackupFormat::Jsonl,
+        false,
+        Vec::new(),
+        Vec::new(),
+    );
+    let bytes = archive.encode(BackupFormat::Jsonl, false).expect("encode");
+    let decoded = super::archive::decode(&bytes).expect("a header-only archive is valid");
+
+    let header = decoded
+        .header
+        .expect("the envelope survives the round trip");
+    assert_eq!(header.episode_count, 0);
+    assert_eq!(header.pattern_count, 0);
+    assert!(decoded.episodes.is_empty());
+    assert!(decoded.patterns.is_empty());
+}
+
+#[test]
+fn decode_rejects_a_payload_that_holds_nothing() {
+    for payload in [b"".as_slice(), b"  \n\t\n".as_slice()] {
+        let message = format!(
+            "{:#}",
+            super::archive::decode(payload).expect_err("an empty payload is not an archive")
+        );
+        assert!(message.contains("archive is empty"), "{message}");
+    }
+
+    // The same guard applies after inflation: gzip of nothing is still nothing.
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(b"").expect("write gzip payload");
+    let gz = encoder.finish().expect("finish gzip payload");
+    let message = format!(
+        "{:#}",
+        super::archive::decode(&gz).expect_err("an empty gzip payload is not an archive")
+    );
+    assert!(message.contains("archive is empty"), "{message}");
+}
+
+#[test]
+fn decode_rejects_a_patterns_field_that_is_not_an_array() {
+    let payload = serde_json::json!({"episodes": [], "patterns": {"broken": true}});
+    let message = format!(
+        "{:#}",
+        super::archive::decode(payload.to_string().as_bytes())
+            .expect_err("a non-array `patterns` is malformed")
+    );
+    assert!(message.contains("`patterns` is not an array"), "{message}");
+}
+
+#[test]
+fn decode_rejects_a_header_that_promises_records_it_does_not_hold() {
+    let header = serde_json::json!({
+        "version": ARCHIVE_VERSION,
+        "backup_id": Uuid::new_v4(),
+        "created_at": "2026-12-06T00:00:00Z",
+        "format": "jsonl",
+        "compressed": false,
+        "episode_count": 2,
+        "pattern_count": 0,
+    });
+    let message = format!(
+        "{:#}",
+        super::archive::decode(header.to_string().as_bytes())
+            .expect_err("a truncated archive is refused")
+    );
+    assert!(message.contains("advertises 2 episode(s)"), "{message}");
+}
+
+#[test]
+fn decode_keeps_accepting_a_legacy_envelope_without_patterns() {
+    let payload = serde_json::json!({"episodes": []});
+    let decoded =
+        super::archive::decode(payload.to_string().as_bytes()).expect("legacy envelope decodes");
+    assert!(
+        decoded.header.is_none(),
+        "a legacy file carries no envelope"
+    );
+    assert!(decoded.episodes.is_empty());
+}
+
 #[tokio::test]
 async fn a_create_without_a_backend_is_an_error() {
     let error = plan_create(

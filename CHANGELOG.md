@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- An empty store backs up, verifies and restores again (issue #1383). A header-only JSONL
+  archive is decoded as the empty archive it is instead of being routed to the JSON reader and
+  rejected for having no `episodes` array; a payload with no header and no records, a
+  `patterns` field that is not an array, and an envelope that advertises records it does not
+  hold are refused when read. The envelope is also recognized on the first record-less line
+  instead of only the first raw line, so a leading blank line no longer hides it.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

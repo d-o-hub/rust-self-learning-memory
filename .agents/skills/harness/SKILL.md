@@ -49,7 +49,7 @@ The full command surface — every subcommand grouped by workflow phase, with th
 generated reference for flags and defaults — lives in [`HARNESS.md`](../../../HARNESS.md)
 § CLI Map and [`docs/cli.md`](../../../docs/cli.md). Reach for it before inventing a
 script: `sync`/`status` for priming, `explain`/`revalidate` for selection,
-`loc`/`split`/`sensor`/`invariants` while implementing, `verify`/`report`/`metrics`
+`loc`/`split`/`sensor` while implementing, `verify`/`report`/`metrics`
 for evidence, `pr`/`ci-explain`/`helpers` for the PR, `release`/`audit-chain`/`dora`
 for shipping, `cleanup`/`maintenance`/`doctor` for upkeep, and
 `trace`/`distill`/`learn`/`overlap`/`eval` for steering. `docs sync` gates the

@@ -119,7 +119,6 @@ generated reference for usage, flags and defaults of each one.
 | Design | `design-review` | Opt-in fresh-context review of a design doc |
 | Implement | `loc`, `split` | 500-LOC invariant report and extraction of an oversized item |
 | Implement | `sensor` | Scaffold or validate a sensor entry |
-| Implement | `invariants` | Guard the ADR invariants in `plans/invariants.json` |
 | Verify | `verify` (`check`) | Run a sensor set: `--set`, `--only`, `--changed`, `--since`, `--simulate`, `--strict`, `--record` |
 | Verify | `report`, `metrics`, `timeline` | Recorded executions, harness trends, offline verification timeline |
 | Verify | `errors` | Fail-fast error signatures and how to clear them |
@@ -128,11 +127,11 @@ generated reference for usage, flags and defaults of each one.
 | PR | `pr` | Deterministic, read-only PR analysis (any git repo) |
 | PR | `ci-explain` (`ci`) | Explain a CI run's failures and cancellations with local repro commands |
 | PR | `helpers` | Native commitlint / deps / audit / magic-numbers checks |
-| Release | `release` | Derive the next version; compose, validate and seed the release body |
+| Release | `release notes` | Compose and validate the release body |
 | Release | `audit-chain`, `dora`, `compliance` | Event hash chain, DORA metrics, OWASP/NIST/EU-AI-Act mapping |
 | Maintain | `doctor` | Binary resolution, hook health, helper portability, state DB |
 | Maintain | `cleanup`, `maintenance` | Reclaim build output/checkouts; prune beats and compact the state DB |
-| Docs | `docs sync|links|examples|pins` | Generated blocks (this file's sibling reference), links, examples, install pins |
+| Docs | `docs sync|links|examples` | Generated blocks (the sibling reference), links and examples |
 | Docs | `completions`, `man`, `version` | Shell completions, man page, version |
 | Other | `init`, `setup`, `feedback`, `job`, `hook` | Scaffold another repo, optional pack setup, impact-gated feedback, unattended jobs, git hooks |
 

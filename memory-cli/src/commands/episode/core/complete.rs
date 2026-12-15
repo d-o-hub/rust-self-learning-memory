@@ -4,6 +4,7 @@
 //! episode and asserts `is_complete()` before printing success. Operator
 //! `episode fail` reuses this path with [`TaskOutcome::Failure`].
 
+use super::errors::lookup_error;
 use super::types::TaskOutcome;
 use crate::config::Config;
 #[cfg(feature = "turso")]
@@ -84,7 +85,7 @@ pub async fn complete_episode(
     memory
         .get_episode(episode_uuid)
         .await
-        .map_err(|e| anyhow::anyhow!("Episode not found {}: {}", episode_id, e))?;
+        .map_err(|e| lookup_error(&episode_id, e))?;
 
     let receipt = memory
         .complete_episode_checked(episode_uuid, core_outcome)

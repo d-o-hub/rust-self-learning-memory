@@ -4,15 +4,16 @@
   "source": [
     "memory-core/src/storage/backend/backend_default_tests.rs",
     "memory-core/src/storage/backend/capabilities.rs",
-    "memory-core/src/storage/backend/mod.rs"
+    "memory-core/src/storage/backend/mod.rs",
+    "memory-core/src/storage/backend/pattern_scan.rs"
   ],
   "summary": {
-    "methods_total": 56,
+    "methods_total": 57,
     "required": 14,
-    "defaulted": 42,
+    "defaulted": 43,
     "capability_gated": 26,
     "value_returning_with_typed_fallback": 3,
-    "genuinely_safe_default": 2,
+    "genuinely_safe_default": 3,
     "fail_closed": 3,
     "capability_declaration": 8
   },
@@ -375,6 +376,16 @@
       "gate_kind": null,
       "default_body": "unit",
       "justification": "No-op for backends without durable metadata; the run reports its in-memory basis through `supports_sync_watermarks()` rather than presenting itself as resumable, and the write is keyed by the `SyncDestination` so one cache cannot advance another's checkpoint.",
+      "pending": null
+    },
+    {
+      "name": "scan_all_patterns",
+      "signature": "defaulted",
+      "classification": "genuinely-safe-default",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "delegate",
+      "justification": "Delegates to get_all_patterns and reports nothing refused, which is the whole truth for a backend whose read either decodes or fails.",
       "pending": null
     },
     {

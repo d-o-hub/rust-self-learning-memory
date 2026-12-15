@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
   prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
   together.
+- A full backup of a redb store now reads every episode once instead of paging the store
+  (issue #1386). `StorageBackend::scan_all_episodes` is a new optional capability whose default
+  reports `CapabilityUnavailable` so callers page instead; `RedbStorage` implements it as one
+  read transaction over `episodes` and `episode_revisions` with one decode per row, sorted once
+  by `(modified_at, episode_id)`, and `do-memory-cli backup create` prefers it while keeping the
+  keyset-paged loop for every backend without it. Instrumented decode counts: 1,005 rows cost
+  1,005 decodes (3,015 through the paged loop) and 10,000 rows cost 10,000 (110,000 through the
+  paged loop), which is the `rows * pages` cost the issue measured at ~10.1M decodes for a
+  100k-episode store. An export whose read repeats an episode id is refused before publication.
 
 ### Fixed
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern

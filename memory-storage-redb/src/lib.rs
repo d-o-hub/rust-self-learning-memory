@@ -106,6 +106,49 @@ use tracing::info;
 
 use crate::cache::Cache as CacheTrait;
 
+/// Episode rows this process has postcard-decoded — test instrumentation only.
+///
+/// Issue #1386 is measured in decodes, not in wall-clock time, so the paged
+/// query and the single-pass scan count every row they decode here instead of
+/// exposing a public statistics API. The counter is process-global, so a test
+/// that reads it takes [`decode_counter_guard`] and every test that decodes
+/// episodes takes the same guard: otherwise a concurrently running test lands
+/// in the measurement window.
+#[cfg(test)]
+pub(crate) static EPISODE_DECODES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Serializes access to [`EPISODE_DECODES`]; see its documentation.
+///
+/// A `tokio` mutex rather than a `std` one because the guard is held across the
+/// `await` of the paged query or the scan it surrounds.
+#[cfg(test)]
+static DECODE_COUNTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Record that one episode row was decoded.
+#[cfg(test)]
+pub(crate) fn count_episode_decode() {
+    EPISODE_DECODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Hold for as long as [`EPISODE_DECODES`] is being observed or disturbed.
+#[cfg(test)]
+pub(crate) async fn decode_counter_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    DECODE_COUNTER.lock().await
+}
+
+/// Zero the counter; call only while holding [`decode_counter_guard`].
+#[cfg(test)]
+pub(crate) fn reset_decode_count() {
+    EPISODE_DECODES.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Decodes recorded since the last [`reset_decode_count`].
+#[cfg(test)]
+pub(crate) fn decoded_episodes() -> usize {
+    EPISODE_DECODES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 mod backend_impl;
 mod cache;
 mod embeddings;

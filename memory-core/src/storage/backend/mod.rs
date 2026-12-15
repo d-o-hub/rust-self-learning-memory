@@ -143,6 +143,33 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
+    /// Read **every** stored episode in one pass, ordered ascending by
+    /// `(modified_at, episode_id)`.
+    ///
+    /// This is the complete-read capability for a caller that copies the whole
+    /// store: `do-memory-cli backup create` writes every episode to one
+    /// archive. Paging
+    /// [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged)
+    /// returns the same rows, but each page re-reads and re-decodes the entire
+    /// table, so exporting `n` episodes in pages of `limit` costs
+    /// `n * (n / limit + 1)` decodes — ~10.1M for a 100k-episode cache instead
+    /// of 100k (issue #1386). A backend that can read its whole episode set
+    /// under one snapshot overrides this.
+    ///
+    /// The default returns [`Error::CapabilityUnavailable`], which is the
+    /// instruction to page instead. It is deliberately a separate operation
+    /// from the paged query: incremental sync wants one bounded page and keeps
+    /// its own watermark semantics, and no existing signature changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the storage operation fails. An unreadable or
+    /// undecodable row is an error, never a silently skipped row: an archive
+    /// missing an episode is worse than no archive.
+    async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
+        Err(Error::capability_unavailable("scan_all_episodes"))
+    }
+
     /// Load the durably persisted incremental-sync watermark of `destination`,
     /// if any.
     ///

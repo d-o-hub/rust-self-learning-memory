@@ -36,12 +36,27 @@ enum Behaviour {
     Empty,
     /// The store holds a pattern row the backend cannot decode.
     UnreadablePattern,
+    /// Paged query works: `records` rows, one per page, each with its own id.
+    PagesOneAtATime { records: usize },
+}
+
+/// The double's answer to the single-pass store read (issue #1386).
+#[derive(Clone, Copy, PartialEq)]
+enum Scan {
+    /// The trait default: this backend cannot read its whole store in one pass.
+    Unsupported,
+    /// One pass over `records` rows.
+    Supported { records: usize },
+    /// A broken read that hands back one episode id twice.
+    RepeatsAnId,
 }
 
 struct Stub {
     behaviour: Behaviour,
+    scan: Scan,
     episode_writes: AtomicUsize,
     pattern_writes: AtomicUsize,
+    paged_calls: AtomicUsize,
     fail_writes: bool,
 }
 
@@ -109,6 +124,7 @@ impl StorageBackend for Stub {
         cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
         _limit: Option<usize>,
     ) -> do_memory_core::Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
+        self.paged_calls.fetch_add(1, Ordering::SeqCst);
         match self.behaviour {
             Behaviour::CannotPage { .. } => Err(Error::capability_unavailable("paged query")),
             Behaviour::PagedQueryFails => {
@@ -124,6 +140,32 @@ impl StorageBackend for Stub {
                 // A new tuple every time, so only the page ceiling stops it.
                 let offset = cursor.map(|(at, _)| at).unwrap_or_else(chrono::Utc::now);
                 Ok(vec![(episode(), offset + chrono::Duration::seconds(1))])
+            }
+            Behaviour::PagesOneAtATime { records } => {
+                // Row `i` sits at epoch + i seconds, so the cursor names the next row.
+                let next = cursor.map_or(0, |(at, _)| {
+                    usize::try_from(at.timestamp()).unwrap_or(usize::MAX) + 1
+                });
+                if next >= records {
+                    return Ok(Vec::new());
+                }
+                #[expect(clippy::cast_possible_wrap)]
+                let at = chrono::DateTime::<chrono::Utc>::from_timestamp(next as i64, 0)
+                    .unwrap_or_default();
+                let mut row = episode();
+                row.episode_id = Uuid::from_u128(next as u128 + 1);
+                Ok(vec![(row, at)])
+            }
+        }
+    }
+
+    async fn scan_all_episodes(&self) -> do_memory_core::Result<Vec<Episode>> {
+        match self.scan {
+            Scan::Unsupported => Err(Error::capability_unavailable("scan_all_episodes")),
+            Scan::Supported { records } => Ok((0..records).map(|_| episode()).collect()),
+            Scan::RepeatsAnId => {
+                let repeated = episode();
+                Ok(vec![repeated.clone(), repeated])
             }
         }
     }
@@ -199,10 +241,16 @@ fn memory_with(stub: Arc<Stub>) -> SelfLearningMemory {
 }
 
 fn stub(behaviour: Behaviour) -> Arc<Stub> {
+    stub_with(behaviour, Scan::Unsupported)
+}
+
+fn stub_with(behaviour: Behaviour, scan: Scan) -> Arc<Stub> {
     Arc::new(Stub {
         behaviour,
+        scan,
         episode_writes: AtomicUsize::new(0),
         pattern_writes: AtomicUsize::new(0),
+        paged_calls: AtomicUsize::new(0),
         fail_writes: false,
     })
 }
@@ -218,8 +266,12 @@ fn scratch() -> std::path::PathBuf {
 }
 
 async fn export(behaviour: Behaviour) -> anyhow::Result<super::types::BackupResult> {
+    export_with(stub(behaviour)).await
+}
+
+async fn export_with(stub: Arc<Stub>) -> anyhow::Result<super::types::BackupResult> {
     plan_create(
-        &memory_with(stub(behaviour)),
+        &memory_with(stub),
         &Config::default(),
         scratch(),
         BackupFormat::Json,
@@ -227,6 +279,62 @@ async fn export(behaviour: Behaviour) -> anyhow::Result<super::types::BackupResu
         true,
     )
     .await
+}
+
+/// A backend without the single-pass read must still export through the keyset
+/// loop, which is the fallback Turso and every older backend keeps (#1386).
+#[tokio::test]
+async fn an_export_pages_when_the_backend_cannot_scan() {
+    let stub = stub_with(Behaviour::PagesOneAtATime { records: 3 }, Scan::Unsupported);
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a backend that only pages still exports");
+
+    assert_eq!(exported.episodes_count, 3);
+    assert!(
+        stub.paged_calls.load(Ordering::SeqCst) > 0,
+        "the keyset loop must run"
+    );
+}
+
+/// A backend with the single-pass read is exported with it, and the paged loop
+/// that decoded the store once per page must not run at all (#1386).
+#[tokio::test]
+async fn an_export_uses_one_scan_when_the_backend_supports_it() {
+    let stub = stub_with(Behaviour::Empty, Scan::Supported { records: 4 });
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a single-pass backend exports");
+
+    assert_eq!(exported.episodes_count, 4);
+    assert_eq!(
+        stub.paged_calls.load(Ordering::SeqCst),
+        0,
+        "the paged loop must not run when the backend can scan"
+    );
+}
+
+/// A scan that returns one id twice would ship an archive that cannot be
+/// verified, so the export refuses it and writes nothing.
+#[tokio::test]
+async fn an_export_refuses_a_scan_that_repeats_an_episode_id() {
+    let dir = scratch();
+    let archive = dir.join("duplicates.json");
+    let stub = stub_with(Behaviour::Empty, Scan::RepeatsAnId);
+
+    let error = plan_create(
+        &memory_with(stub),
+        &Config::default(),
+        archive.clone(),
+        BackupFormat::Json,
+        false,
+        false,
+    )
+    .await
+    .expect_err("a duplicate episode id must not be published");
+
+    assert!(error.to_string().contains("duplicate"), "{error}");
+    assert!(!archive.exists(), "a refused export must write no archive");
 }
 
 #[tokio::test]
@@ -285,8 +393,10 @@ async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
     let dir = scratch();
     let stub = Arc::new(Stub {
         behaviour: Behaviour::Empty,
+        scan: Scan::Unsupported,
         episode_writes: AtomicUsize::new(0),
         pattern_writes: AtomicUsize::new(0),
+        paged_calls: AtomicUsize::new(0),
         fail_writes: true,
     });
     let memory = memory_with(stub);
@@ -371,6 +481,13 @@ async fn the_double_answers_every_implemented_method() {
             .expect("metadata query")
             .len(),
         0
+    );
+    assert!(
+        matches!(
+            stub.scan_all_episodes().await,
+            Err(Error::CapabilityUnavailable { operation }) if operation == "scan_all_episodes"
+        ),
+        "the double reports the single-pass read as unsupported"
     );
     stub.store_embedding("id", vec![0.0])
         .await

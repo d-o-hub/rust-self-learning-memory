@@ -9,6 +9,46 @@ use std::sync::Arc;
 use tracing::{debug, info};
 use uuid::Uuid;
 
+/// Read the `episode id -> revision (ms since epoch)` watermarks in one visit.
+///
+/// The revisions table may be absent in a cache written by an older binary;
+/// treat that as "no watermark recorded", which keeps the read additive: the
+/// caller falls back to the episode's own `start_time`.
+fn read_episode_revisions(read_txn: &redb::ReadTransaction) -> Result<HashMap<String, i64>> {
+    let mut revisions: HashMap<String, i64> = HashMap::new();
+    match read_txn.open_table(EPISODE_REVISIONS_TABLE) {
+        Ok(table) => {
+            for entry in table.iter().map_err(|e| {
+                Error::Storage(format!("Failed to iterate episode revisions: {}", e))
+            })? {
+                let (key, value) = entry.map_err(|e| {
+                    Error::Storage(format!("Failed to read episode revision: {}", e))
+                })?;
+                revisions.insert(key.value().to_string(), value.value());
+            }
+        }
+        Err(TableError::TableDoesNotExist(_)) => {}
+        Err(e) => {
+            return Err(Error::Storage(format!(
+                "Failed to open episode revisions table: {}",
+                e
+            )));
+        }
+    }
+    Ok(revisions)
+}
+
+/// The `modified_at` of the row stored under `key`.
+///
+/// It comes from the revision side table; a row cached before that table
+/// existed falls back to its own `start_time`.
+fn modified_at_of(key: &str, episode: &Episode, revisions: &HashMap<String, i64>) -> DateTime<Utc> {
+    revisions
+        .get(key)
+        .and_then(|ms| DateTime::from_timestamp_millis(*ms))
+        .unwrap_or(episode.start_time)
+}
+
 impl RedbStorage {
     /// Query episodes modified since a given timestamp
     ///
@@ -119,28 +159,9 @@ impl RedbStorage {
                 .map_err(|e| Error::Storage(format!("Failed to begin read transaction: {}", e)))?;
 
             // The revisions table may be absent in a cache written by an older
-            // binary; treat that as "no watermark recorded" and fall back to
-            // start_time below, which keeps the read additive.
-            let mut revisions: HashMap<String, i64> = HashMap::new();
-            match read_txn.open_table(EPISODE_REVISIONS_TABLE) {
-                Ok(table) => {
-                    for entry in table.iter().map_err(|e| {
-                        Error::Storage(format!("Failed to iterate episode revisions: {}", e))
-                    })? {
-                        let (key, value) = entry.map_err(|e| {
-                            Error::Storage(format!("Failed to read episode revision: {}", e))
-                        })?;
-                        revisions.insert(key.value().to_string(), value.value());
-                    }
-                }
-                Err(TableError::TableDoesNotExist(_)) => {}
-                Err(e) => {
-                    return Err(Error::Storage(format!(
-                        "Failed to open episode revisions table: {}",
-                        e
-                    )));
-                }
-            }
+            // binary; read_episode_revisions treats that as "no watermark
+            // recorded", which keeps the read additive.
+            let revisions = read_episode_revisions(&read_txn)?;
 
             let episodes_table = read_txn
                 .open_table(EPISODES_TABLE)
@@ -156,11 +177,10 @@ impl RedbStorage {
 
                 let episode: Episode = postcard::from_bytes(bytes_guard.value())
                     .map_err(|e| Error::Storage(format!("Failed to deserialize episode: {}", e)))?;
+                #[cfg(test)]
+                crate::count_episode_decode();
 
-                let modified_at = revisions
-                    .get(key.value())
-                    .and_then(|ms| DateTime::from_timestamp_millis(*ms))
-                    .unwrap_or(episode.start_time);
+                let modified_at = modified_at_of(key.value(), &episode, &revisions);
 
                 if modified_at < since {
                     continue;
@@ -183,6 +203,71 @@ impl RedbStorage {
                 since,
                 effective_limit
             );
+            Ok(episodes)
+        })
+        .await
+        .map_err(|e| Error::Storage(format!("Task join error: {}", e)))?
+    }
+
+    /// Read every cached episode in one pass, ordered ascending by
+    /// `(modified_at, episode_id)`.
+    ///
+    /// One read transaction, one visit per table: the revision watermarks are
+    /// collected, then each episode row is decoded exactly once and paired with
+    /// its watermark (a row without a revision entry falls back to
+    /// `start_time`, exactly like [`Self::query_episodes_modified_since`]).
+    ///
+    /// This is the read a whole-store copy needs. Paging a store of `n`
+    /// episodes re-reads and re-decodes the whole table once per page, so a
+    /// 100k-episode cache paid ~10.1M decodes for a backup that needs 100k
+    /// (issue #1386).
+    ///
+    /// Rows are never skipped: a row that cannot be read or decoded fails the
+    /// scan, because an archive missing an episode is worse than no archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns error if the read transaction, a table, or a row cannot be read,
+    /// or if a row cannot be decoded.
+    pub async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
+        debug!("Scanning every cached episode in one pass");
+        let db = Arc::clone(&self.db);
+
+        tokio::task::spawn_blocking(move || {
+            let read_txn = db
+                .begin_read()
+                .map_err(|e| Error::Storage(format!("Failed to begin read transaction: {}", e)))?;
+
+            let revisions = read_episode_revisions(&read_txn)?;
+
+            let episodes_table = read_txn
+                .open_table(EPISODES_TABLE)
+                .map_err(|e| Error::Storage(format!("Failed to open episodes table: {}", e)))?;
+
+            let mut scanned: Vec<(Episode, DateTime<Utc>)> = Vec::new();
+            for result in episodes_table
+                .iter()
+                .map_err(|e| Error::Storage(format!("Failed to iterate episodes: {}", e)))?
+            {
+                let (key, bytes_guard) = result
+                    .map_err(|e| Error::Storage(format!("Failed to read episode entry: {}", e)))?;
+
+                let episode: Episode = postcard::from_bytes(bytes_guard.value())
+                    .map_err(|e| Error::Storage(format!("Failed to deserialize episode: {}", e)))?;
+                #[cfg(test)]
+                crate::count_episode_decode();
+
+                let modified_at = modified_at_of(key.value(), &episode, &revisions);
+                scanned.push((episode, modified_at));
+            }
+
+            scanned.sort_by_key(|a| (a.1, a.0.episode_id));
+            let episodes: Vec<Episode> = scanned
+                .into_iter()
+                .map(|(episode, _modified_at)| episode)
+                .collect();
+
+            info!("Scanned {} episodes in one pass", episodes.len());
             Ok(episodes)
         })
         .await
@@ -275,110 +360,5 @@ impl RedbStorage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use do_memory_core::{Episode, TaskContext, TaskType};
-    use tempfile::tempdir;
-
-    async fn create_test_storage() -> Result<RedbStorage> {
-        let dir = tempdir().unwrap();
-        let db_path = dir.path().join("test.redb");
-        RedbStorage::new(&db_path).await
-    }
-
-    #[tokio::test]
-    async fn test_modified_since_sees_old_start_time() {
-        let storage = create_test_storage().await.unwrap();
-
-        // Given: an episode whose start_time predates the watermark window
-        let mut episode = Episode::new(
-            "old task".to_string(),
-            TaskContext::default(),
-            TaskType::CodeGeneration,
-        );
-        episode.start_time = chrono::Utc::now() - chrono::Duration::hours(2);
-        storage.store_episode(&episode).await.unwrap();
-
-        let since = chrono::Utc::now() - chrono::Duration::hours(1);
-
-        // Then: the start_time query misses it, the modification query finds it
-        let by_start = storage.query_episodes_since(since, None).await.unwrap();
-        assert_eq!(by_start.len(), 0);
-
-        let by_modified = storage
-            .query_episodes_modified_since(since, None, None)
-            .await
-            .unwrap();
-        assert_eq!(by_modified.len(), 1);
-        assert_eq!(by_modified[0].0.episode_id, episode.episode_id);
-        assert!(by_modified[0].1 >= since);
-    }
-
-    #[tokio::test]
-    async fn test_query_episodes_modified_since_pages_without_duplicates() {
-        let storage = create_test_storage().await.unwrap();
-
-        let mut ids = Vec::new();
-        for i in 0..5 {
-            let episode = Episode::new(
-                format!("task-{i}"),
-                TaskContext::default(),
-                TaskType::CodeGeneration,
-            );
-            ids.push(episode.episode_id);
-            storage.store_episode(&episode).await.unwrap();
-        }
-
-        let since = chrono::Utc::now() - chrono::Duration::hours(1);
-        let mut seen = Vec::new();
-        let mut cursor = None;
-        for _ in 0..10 {
-            let page = storage
-                .query_episodes_modified_since(since, cursor, Some(2))
-                .await
-                .unwrap();
-            if page.is_empty() {
-                break;
-            }
-            let (last_episode, last_modified_at) = page.last().unwrap();
-            cursor = Some((*last_modified_at, last_episode.episode_id));
-            seen.extend(page.into_iter().map(|(episode, _)| episode.episode_id));
-        }
-
-        assert_eq!(seen.len(), 5, "no duplicates or omissions across pages");
-        let unique: std::collections::HashSet<_> = seen.iter().copied().collect();
-        assert_eq!(unique.len(), 5);
-        for id in ids {
-            assert!(
-                unique.contains(&id),
-                "episode {id} must appear exactly once"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_query_episodes_by_metadata_sorting() {
-        let storage = create_test_storage().await.unwrap();
-        let now = chrono::Utc::now();
-        for i in 0..5 {
-            let mut episode = Episode::new(
-                format!("task-{}", i),
-                TaskContext::default(),
-                TaskType::CodeGeneration,
-            );
-            episode.start_time = now + chrono::Duration::minutes(i as i64);
-            episode
-                .metadata
-                .insert("category".to_string(), "test".to_string());
-            storage.store_episode(&episode).await.unwrap();
-        }
-        let results = storage
-            .query_episodes_by_metadata("category", "test", None)
-            .await
-            .unwrap();
-        assert_eq!(results.len(), 5);
-        for i in 0..4 {
-            assert!(results[i].start_time >= results[i + 1].start_time);
-        }
-    }
-}
+#[path = "episodes_queries_tests.rs"]
+mod episodes_queries_tests;

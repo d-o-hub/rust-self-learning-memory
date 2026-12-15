@@ -8,8 +8,10 @@
 //! predicate before invoking them.
 
 mod capabilities;
+mod pattern_scan;
 
 pub use capabilities::StorageBackendCapabilities;
+pub use pattern_scan::{PatternScan, RejectedPattern};
 
 use crate::episode::{
     CleanupResult, Direction, EpisodePatternRelationship, EpisodeRelationship,
@@ -78,8 +80,26 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     ///
     /// Backends that persist patterns should override this so that
     /// `pattern list` / `pattern search` work across process boundaries.
+    ///
+    /// The list is tolerant by design: a backend that stores rows as opaque
+    /// bytes skips one it cannot decode (#831). A caller that must not lose a
+    /// row uses [`scan_all_patterns`](Self::scan_all_patterns) instead.
     async fn get_all_patterns(&self) -> Result<Vec<Pattern>> {
         Ok(Vec::new())
+    }
+
+    /// Every stored pattern, plus any row the backend refused to decode.
+    ///
+    /// [`get_all_patterns`](Self::get_all_patterns) tolerates an unreadable row
+    /// so interactive listing keeps working; the backup export cannot, because
+    /// the omitted pattern would leave the archive silently incomplete. The
+    /// default answers from the tolerant list and reports nothing refused, which
+    /// is the truth for backends whose reads either decode or fail.
+    async fn scan_all_patterns(&self) -> Result<PatternScan> {
+        Ok(PatternScan {
+            patterns: self.get_all_patterns().await?,
+            rejected: Vec::new(),
+        })
     }
 
     /// Delete a pattern by ID, including derived embeddings and relationships.

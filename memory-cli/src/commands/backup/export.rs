@@ -76,8 +76,29 @@ pub async fn episodes(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<E
 }
 
 /// Every pattern stored in `backend`.
+///
+/// The strict scan, not the tolerant list: a backend may hold a row it cannot
+/// decode, and a copy that silently omits it would still pass `verify` because
+/// the envelope only counts the rows that were read (#1385).
 pub async fn patterns(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<Pattern>> {
-    backend.get_all_patterns().await.context("query patterns")
+    let scan = backend
+        .scan_all_patterns()
+        .await
+        .context("query patterns")?;
+    if !scan.is_complete() {
+        let refused: Vec<String> = scan
+            .rejected
+            .iter()
+            .map(|row| format!("{} ({})", row.key, row.reason))
+            .collect();
+        bail!(
+            "{} stored pattern row(s) could not be read, so a complete archive cannot be \
+             written: {}",
+            refused.len(),
+            refused.join("; ")
+        );
+    }
+    Ok(scan.patterns)
 }
 
 /// What a restore attempted and what failed.

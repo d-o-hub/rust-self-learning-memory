@@ -81,20 +81,19 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// Backends that persist patterns should override this so that
     /// `pattern list` / `pattern search` work across process boundaries.
     ///
-    /// The list is tolerant by design: a backend that stores rows as opaque
-    /// bytes skips one it cannot decode (#831). A caller that must not lose a
-    /// row uses [`scan_all_patterns`](Self::scan_all_patterns) instead.
+    /// Tolerant by design: a backend that stores rows as opaque bytes skips one
+    /// it cannot decode (#831); [`scan_all_patterns`](Self::scan_all_patterns)
+    /// is the strict alternative.
     async fn get_all_patterns(&self) -> Result<Vec<Pattern>> {
         Ok(Vec::new())
     }
 
     /// Every stored pattern, plus any row the backend refused to decode.
     ///
-    /// [`get_all_patterns`](Self::get_all_patterns) tolerates an unreadable row
-    /// so interactive listing keeps working; the backup export cannot, because
-    /// the omitted pattern would leave the archive silently incomplete. The
-    /// default answers from the tolerant list and reports nothing refused, which
-    /// is the truth for backends whose reads either decode or fail.
+    /// The tolerant list cannot serve a caller that publishes a copy of the
+    /// store: an omitted row makes the copy silently incomplete. The default
+    /// answers from [`get_all_patterns`](Self::get_all_patterns) and refuses
+    /// nothing, which is the truth for a backend whose reads decode or fail.
     async fn scan_all_patterns(&self) -> Result<PatternScan> {
         Ok(PatternScan {
             patterns: self.get_all_patterns().await?,
@@ -143,28 +142,16 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
-    /// Read **every** stored episode in one pass, ordered ascending by
-    /// `(modified_at, episode_id)`.
+    /// Read every stored episode in one pass, ordered by `(modified_at, episode_id)`.
     ///
-    /// This is the complete-read capability for a caller that copies the whole
-    /// store: `do-memory-cli backup create` writes every episode to one
-    /// archive. Paging
-    /// [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged)
-    /// returns the same rows, but each page re-reads and re-decodes the entire
-    /// table, so exporting `n` episodes in pages of `limit` costs
-    /// `n * (n / limit + 1)` decodes — ~10.1M for a 100k-episode cache instead
-    /// of 100k (issue #1386). A backend that can read its whole episode set
-    /// under one snapshot overrides this.
-    ///
-    /// The default returns [`Error::CapabilityUnavailable`], which is the
-    /// instruction to page instead. It is deliberately a separate operation
-    /// from the paged query: incremental sync wants one bounded page and keeps
-    /// its own watermark semantics, and no existing signature changes.
-    ///
-    /// # Errors
-    ///
-    /// Returns error if the storage operation fails. An unreadable or
-    /// undecodable row is an error, never a silently skipped row: an archive
+    /// The complete-read capability for a caller that copies the whole store:
+    /// paging [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged)
+    /// returns the same rows but re-decodes the entire table per page, so
+    /// exporting `n` rows in pages of `limit` costs `n * (n / limit + 1)`
+    /// decodes (issue #1386). Incremental sync keeps the paged query and its
+    /// own semantics; this is a separate operation, so no signature changes. The
+    /// default returns [`Error::CapabilityUnavailable`], the instruction to page
+    /// instead. An undecodable row is an error, never a skipped row: an archive
     /// missing an episode is worse than no archive.
     async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
         Err(Error::capability_unavailable("scan_all_episodes"))

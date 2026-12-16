@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable row so interactive listing still answers (#831). redb implements the strict scan;
   Turso needs no change because its read either decodes or fails. A refused export leaves an
   existing archive untouched.
+- Concurrent `backup create` runs that target the same explicit path no longer overwrite each
+  other's staging file (issue #1384). Each invocation stages into a sibling named after its own
+  backup id, closes the writer, then renames, so the last published archive is one complete
+  export rather than a replay of another run's bytes and a failed export removes only its own
+  staging file (measured: the shared `backup.json.tmp` made one of two concurrent exports fail
+  with `No such file or directory` on publish)
 - An episode read that fails is no longer reported as a missing episode (issue #1380).
   `SelfLearningMemory::get_episode` returns `Error::NotFound` only when every configured tier
   confirmed absence; when nothing could serve the record and a read failed, the first failing

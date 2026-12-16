@@ -164,7 +164,7 @@ jobs:
         # Keep in step with scripts/do-harness-version.txt; the step below fails loudly
         # rather than silently testing nothing when the two drift apart. One entry: this
         # repository uses only the newest upstream release, never an older one.
-        version: ['0.10.0']
+        version: ['0.11.0']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -236,6 +236,14 @@ jobs:
           ./scripts/check-do-harness-doctrine.sh \
             --bin "$DO_HARNESS_BIN" \
             --expect-version "$DH_VERSION"
+
+      - name: Generated CLI reference matches the pinned binary
+        # docs/cli.md and the README command index are rendered from the CLI
+        # definitions, so they cannot drift from the binary the gate pins. `--write`
+        # is refused here on purpose: CI reports the drift, it never repairs it.
+        run: |
+          set -euo pipefail
+          "$DO_HARNESS_BIN" docs sync
 
       - name: Contract cases (fixture-proven detectors)
         # The stub-driven mutations do not use the provisioned binary; they prove the

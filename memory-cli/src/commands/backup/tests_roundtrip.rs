@@ -143,9 +143,21 @@ async fn a_full_archive_round_trips_every_record() {
         .await
         .expect("read restored patterns");
     assert_eq!(restored_patterns.len(), 1);
+    assert_eq!(
+        restored_patterns[0].id(),
+        pattern.id(),
+        "the pattern keeps its identity"
+    );
     match &restored_patterns[0] {
-        Pattern::ContextPattern { evidence, .. } => {
+        Pattern::ContextPattern {
+            evidence,
+            success_rate,
+            recommended_approach,
+            ..
+        } => {
             assert_eq!(evidence, &vec![episodes[0].episode_id], "links survive");
+            assert_eq!(*success_rate, 0.75, "the payload survives");
+            assert_eq!(recommended_approach, "page through the store");
         }
         other => panic!("unexpected pattern variant: {other:?}"),
     }

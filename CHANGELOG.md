@@ -7,7 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The full `do-harness` CLI is now part of the coding workflow instead of only its sensor
+  runner. [`docs/cli.md`](docs/cli.md) is the complete command reference, generated from the
+  CLI definitions (`do-harness docs sync`), with the README command index and the
+  `tests/fixtures/cli-contract.json` fixture rendered from the same source; the
+  `harness-compat` job fails when either drifts from the pinned binary. [`HARNESS.md`](HARNESS.md)
+  routes every subcommand by workflow phase, and `AGENTS.md` gains the operational rows
+  (`docs sync`, `lint`, `loc`, `cleanup`, `pr`, `ci-explain`, `maintenance`).
+
+### Changed
+- The tracked harness pin moves to `v0.11.0`, the newest upstream release (no breaking changes
+  from `v0.10.0`), after a measured compat run: `check-do-harness-compat.sh` and
+  `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
+  prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
+  together.
+
 ### Fixed
+- `backup create` and its preview now fail when the authoritative store holds a learned pattern
+  the backend cannot decode, instead of publishing an archive that silently omits it
+  (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it
+  refused — key and cause, never the stored bytes — while `get_all_patterns` keeps skipping an
+  unreadable row so interactive listing still answers (#831). redb implements the strict scan;
+  Turso needs no change because its read either decodes or fails. A refused export leaves an
+  existing archive untouched.
 - Concurrent `backup create` runs that target the same explicit path no longer overwrite each
   other's staging file (issue #1384). Each invocation stages into a sibling named after its own
   backup id, closes the writer, then renames, so the last published archive is one complete

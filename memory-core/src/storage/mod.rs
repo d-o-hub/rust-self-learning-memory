@@ -14,7 +14,7 @@ mod backend_watermark;
 pub(crate) use backend::backend_default_tests::StubBackend as TestStubBackend;
 pub mod circuit_breaker;
 
-pub use backend::{StorageBackend, StorageBackendCapabilities};
+pub use backend::{PatternScan, RejectedPattern, StorageBackend, StorageBackendCapabilities};
 pub use backend_watermark::SyncWatermarkBackend;
 
 /// Default limit for query operations (when not specified)

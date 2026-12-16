@@ -6,8 +6,8 @@ use do_memory_core::memory::attribution::{
 use do_memory_core::procedural::ProceduralMemory;
 use do_memory_core::semantic::EpisodeSummary;
 use do_memory_core::{
-    Episode, Error, Heuristic, Pattern, Result, StorageBackend, StorageBackendCapabilities,
-    SyncWatermarkBackend,
+    Episode, Error, Heuristic, Pattern, PatternScan, Result, StorageBackend,
+    StorageBackendCapabilities, SyncWatermarkBackend,
 };
 use uuid::Uuid;
 
@@ -54,6 +54,11 @@ impl StorageBackend for RedbStorage {
 
     async fn get_all_patterns(&self) -> Result<Vec<Pattern>> {
         self.get_all_patterns(&crate::episodes::RedbQuery::default())
+            .await
+    }
+
+    async fn scan_all_patterns(&self) -> Result<PatternScan> {
+        self.scan_all_patterns(&crate::episodes::RedbQuery::default())
             .await
     }
 

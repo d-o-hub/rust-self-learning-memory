@@ -258,6 +258,42 @@ impl RedbStorage {
         Ok(())
     }
 
+    /// Remove an episode↔pattern link by its ID (StorageBackend trait)
+    ///
+    /// Removing an absent row is a no-op: episode deletion lists the links it
+    /// owns and removes them one by one, and a retried cleanup must not fail on a
+    /// link an earlier attempt already removed (issue #1382).
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl)]
+    pub async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        self.remove_cached_episode_pattern_relationship(relationship_id)
+    }
+
+    /// Remove an episode↔pattern link by its ID
+    pub fn remove_cached_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        let write_txn = self
+            .db
+            .begin_write()
+            .map_err(|e| do_memory_core::Error::Storage(format!("Begin write failed: {}", e)))?;
+        {
+            let mut table = write_txn
+                .open_table(EPISODE_PATTERN_RELATIONSHIPS_TABLE)
+                .map_err(|e| do_memory_core::Error::Storage(format!("Open table failed: {}", e)))?;
+            let key = relationship_id.to_string();
+            table
+                .remove(key.as_str())
+                .map_err(|e| do_memory_core::Error::Storage(format!("Remove failed: {}", e)))?;
+        }
+        write_txn
+            .commit()
+            .map_err(|e| do_memory_core::Error::Storage(format!("Commit failed: {}", e)))?;
+
+        debug!(
+            "Removed episode-pattern relationship {} from cache",
+            relationship_id
+        );
+        Ok(())
+    }
+
     /// Get all cached relationships for an episode
     pub fn get_cached_relationships(
         &self,

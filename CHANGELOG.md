@@ -24,6 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together.
 
 ### Fixed
+- Deleting an episode now reclaims every reference to it, through one cleanup path shared by
+  manual deletion and retention (issue #1382). A new core sweep removes incident relationships
+  in both directions (including the in-memory graph that previously kept answering with an edge
+  to a deleted episode), episode↔pattern links, the episode embedding — looked up under its
+  identity-scoped key instead of the bare id that never matched — and the spatiotemporal index
+  entry, awaiting the index lock instead of skipping a contended `try_write`. A failure after the
+  episode's own rows are gone is reported as `Error::PartialDeletion` naming the failed step, and
+  a retry completes the cleanup. redb removes the episode, its revision, its summary, its
+  relationship rows, its pattern links and both embedding key layouts in ONE write transaction
+  and no longer discards errors; Turso deletes its dependent rows and embeddings in the
+  `delete_episode` transaction, so the outcome no longer depends on the cascades the schema
+  declares (measured: `PRAGMA foreign_keys` is 1 there because `libsql-ffi` compiles SQLite with
+  `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`, and embeddings declare no foreign key at all).
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern
   the backend cannot decode, instead of publishing an archive that silently omits it
   (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it

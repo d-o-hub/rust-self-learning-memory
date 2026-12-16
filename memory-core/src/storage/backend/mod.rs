@@ -328,6 +328,19 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
+    /// Remove one episode↔pattern relationship by its ID.
+    ///
+    /// Pairs with [`store_episode_pattern_relationship`](Self::store_episode_pattern_relationship);
+    /// removing an absent row is not an error, so a retried cleanup finishes.
+    /// Optional: see [`StorageBackendCapabilities::supports_relationship_persistence`];
+    /// the default returns [`Error::CapabilityUnavailable`].
+    async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        let _ = relationship_id;
+        Err(Error::capability_unavailable(
+            "remove_episode_pattern_relationship",
+        ))
+    }
+
     /// Get weighted neighbors `(target_id, weight, is_pattern)` for an episode.
     /// Optional: see [`StorageBackendCapabilities::supports_relationship_persistence`];
     /// the default returns [`Error::CapabilityUnavailable`].

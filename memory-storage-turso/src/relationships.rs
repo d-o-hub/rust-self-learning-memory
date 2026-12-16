@@ -411,6 +411,30 @@ impl TursoStorage {
         .await
     }
 
+    /// Remove an episode↔pattern relationship by its ID (StorageBackend trait)
+    ///
+    /// Removing an absent row is a no-op, so a cleanup interrupted after the
+    /// episode's own rows were gone can be finished by replaying it (issue
+    /// #1382).
+    pub async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        self.with_connection(async |conn| {
+            const SQL: &str = "DELETE FROM episode_pattern_relationships WHERE relationship_id = ?";
+
+            conn.execute(SQL, libsql::params![relationship_id.to_string()])
+                .await
+                .map_err(|e| {
+                    do_memory_core::Error::Storage(format!(
+                        "Failed to remove episode-pattern relationship: {}",
+                        e
+                    ))
+                })?;
+
+            debug!("Removed episode-pattern relationship {}", relationship_id);
+            Ok(())
+        })
+        .await
+    }
+
     /// Get pattern relationships for an episode
     pub async fn get_episode_pattern_relationships(
         &self,

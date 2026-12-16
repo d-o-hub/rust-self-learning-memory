@@ -111,6 +111,7 @@ mod cache;
 mod embeddings;
 mod embeddings_backend;
 mod embeddings_impl;
+mod episode_references;
 mod episodes;
 mod episodes_queries;
 mod episodes_summaries;

@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed operation instead of printing "Episode not found", and `episode delete` relies on the
   core deletion probe, so an unknown ID still deletes nothing and a failed probe cannot
   authorize a write.
+- An empty store backs up, verifies and restores again (issue #1383). A header-only JSONL
+  archive is decoded as the empty archive it is instead of being routed to the JSON reader and
+  rejected for having no `episodes` array; a payload with no header and no records, a
+  `patterns` field that is not an array, and an envelope that advertises records it does not
+  hold are refused when read. The envelope is also recognized on the first record-less line
+  instead of only the first raw line, so a leading blank line no longer hides it.
 
 ## [0.2.1] - 2026-12-11
 

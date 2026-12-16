@@ -1,232 +1,77 @@
-//! Export and restore against a backend that misbehaves on purpose.
+//! Export and restore guards against a backend that misbehaves on purpose.
 //!
-//! The guards in `export.rs` exist for backends this workspace does not ship:
-//! one that cannot page, one that repeats a page, one that pages forever, and
-//! one whose writes fail. Testing them with a real store is impossible, so this
-//! double answers exactly as much of [`StorageBackend`] as those paths touch.
+//! The double itself, and the helpers that build it, live in
+//! [`super::tests_backend_stub`]; these tests assert what each guard does with
+//! the answers it gives.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use async_trait::async_trait;
-use do_memory_core::{
-    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, PatternScan,
-    RejectedPattern, SelfLearningMemory, StorageBackend, StorageBackendCapabilities, TaskContext,
-    TaskType,
-};
+use do_memory_core::{Error, Heuristic, MAX_QUERY_LIMIT, StorageBackend};
 use uuid::Uuid;
 
 use super::commands::{plan_create, restore_backup};
+use super::tests_backend_stub::{
+    Behaviour, Scan, Stub, episode, export, export_with, memory_with, scratch, stub, stub_with,
+};
 use super::types::BackupFormat;
 use crate::config::Config;
 use crate::output::OutputFormat;
 
-/// How the double should answer the episode queries.
-#[derive(Clone, Copy, PartialEq)]
-enum Behaviour {
-    /// Paged query reports `CapabilityUnavailable`; the window holds `records`.
-    CannotPage { records: usize },
-    /// Every page is identical, so the keyset loop never advances.
-    RepeatsTheSamePage,
-    /// Every page advances forever.
-    PagesForever,
-    /// The paged query fails.
-    PagedQueryFails,
-    /// Paged query works and the store is empty.
-    Empty,
-    /// The store holds a pattern row the backend cannot decode.
-    UnreadablePattern,
+/// A backend without the single-pass read must still export through the keyset
+/// loop, which is the fallback Turso and every older backend keeps (#1386).
+#[tokio::test]
+async fn an_export_pages_when_the_backend_cannot_scan() {
+    let stub = stub_with(Behaviour::PagesOneAtATime { records: 3 }, Scan::Unsupported);
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a backend that only pages still exports");
+
+    assert_eq!(exported.episodes_count, 3);
+    assert!(
+        stub.paged_calls.load(Ordering::SeqCst) > 0,
+        "the keyset loop must run"
+    );
 }
 
-struct Stub {
-    behaviour: Behaviour,
-    episode_writes: AtomicUsize,
-    pattern_writes: AtomicUsize,
-    fail_writes: bool,
+/// A backend with the single-pass read is exported with it, and the paged loop
+/// that decoded the store once per page must not run at all (#1386).
+#[tokio::test]
+async fn an_export_uses_one_scan_when_the_backend_supports_it() {
+    let stub = stub_with(Behaviour::Empty, Scan::Supported { records: 4 });
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a single-pass backend exports");
+
+    assert_eq!(exported.episodes_count, 4);
+    assert_eq!(
+        stub.paged_calls.load(Ordering::SeqCst),
+        0,
+        "the paged loop must not run when the backend can scan"
+    );
 }
 
-#[async_trait]
-impl StorageBackend for Stub {
-    async fn store_episode(&self, _episode: &Episode) -> do_memory_core::Result<()> {
-        self.episode_writes.fetch_add(1, Ordering::SeqCst);
-        if self.fail_writes {
-            return Err(Error::Storage("stub refused the episode write".to_string()));
-        }
-        Ok(())
-    }
+/// A scan that returns one id twice would ship an archive that cannot be
+/// verified, so the export refuses it and writes nothing.
+#[tokio::test]
+async fn an_export_refuses_a_scan_that_repeats_an_episode_id() {
+    let dir = scratch();
+    let archive = dir.join("duplicates.json");
+    let stub = stub_with(Behaviour::Empty, Scan::RepeatsAnId);
 
-    async fn store_pattern(&self, _pattern: &Pattern) -> do_memory_core::Result<()> {
-        self.pattern_writes.fetch_add(1, Ordering::SeqCst);
-        if self.fail_writes {
-            return Err(Error::Storage("stub refused the pattern write".to_string()));
-        }
-        Ok(())
-    }
-
-    async fn get_episode(&self, _id: Uuid) -> do_memory_core::Result<Option<Episode>> {
-        Ok(None)
-    }
-
-    async fn get_pattern(
-        &self,
-        _id: do_memory_core::PatternId,
-    ) -> do_memory_core::Result<Option<Pattern>> {
-        Ok(None)
-    }
-
-    async fn delete_episode(&self, _id: Uuid) -> do_memory_core::Result<()> {
-        Ok(())
-    }
-
-    async fn store_heuristic(&self, _heuristic: &Heuristic) -> do_memory_core::Result<()> {
-        Ok(())
-    }
-
-    async fn get_heuristic(&self, _id: Uuid) -> do_memory_core::Result<Option<Heuristic>> {
-        Ok(None)
-    }
-
-    async fn query_episodes_since(
-        &self,
-        _since: chrono::DateTime<chrono::Utc>,
-        limit: Option<usize>,
-    ) -> do_memory_core::Result<Vec<Episode>> {
-        let requested = limit.unwrap_or(100).min(MAX_QUERY_LIMIT);
-        let records = match self.behaviour {
-            Behaviour::CannotPage { records } => records,
-            _ => 0,
-        };
-        let mut episodes = Vec::new();
-        for _ in 0..records.min(requested) {
-            episodes.push(episode());
-        }
-        Ok(episodes)
-    }
-
-    async fn query_episodes_modified_since_paged(
-        &self,
-        _since: chrono::DateTime<chrono::Utc>,
-        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
-        _limit: Option<usize>,
-    ) -> do_memory_core::Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
-        match self.behaviour {
-            Behaviour::CannotPage { .. } => Err(Error::capability_unavailable("paged query")),
-            Behaviour::PagedQueryFails => {
-                Err(Error::Storage("stub paged query failed".to_string()))
-            }
-            Behaviour::Empty | Behaviour::UnreadablePattern => Ok(Vec::new()),
-            Behaviour::RepeatsTheSamePage => {
-                let mut repeated = episode();
-                repeated.episode_id = Uuid::nil();
-                Ok(vec![(repeated, chrono::DateTime::<chrono::Utc>::default())])
-            }
-            Behaviour::PagesForever => {
-                // A new tuple every time, so only the page ceiling stops it.
-                let offset = cursor.map(|(at, _)| at).unwrap_or_else(chrono::Utc::now);
-                Ok(vec![(episode(), offset + chrono::Duration::seconds(1))])
-            }
-        }
-    }
-
-    async fn query_episodes_by_metadata(
-        &self,
-        _key: &str,
-        _value: &str,
-        _limit: Option<usize>,
-    ) -> do_memory_core::Result<Vec<Episode>> {
-        Ok(Vec::new())
-    }
-
-    async fn store_embedding(&self, _id: &str, _embedding: Vec<f32>) -> do_memory_core::Result<()> {
-        Ok(())
-    }
-
-    async fn get_embedding(&self, _id: &str) -> do_memory_core::Result<Option<Vec<f32>>> {
-        Ok(None)
-    }
-
-    async fn delete_embedding(&self, _id: &str) -> do_memory_core::Result<bool> {
-        Ok(false)
-    }
-
-    async fn store_embeddings_batch(
-        &self,
-        _embeddings: Vec<(String, Vec<f32>)>,
-    ) -> do_memory_core::Result<()> {
-        Ok(())
-    }
-
-    async fn get_embeddings_batch(
-        &self,
-        ids: &[String],
-    ) -> do_memory_core::Result<Vec<Option<Vec<f32>>>> {
-        Ok(vec![None; ids.len()])
-    }
-
-    async fn scan_all_patterns(&self) -> do_memory_core::Result<PatternScan> {
-        let mut scan = PatternScan::new();
-        if self.behaviour == Behaviour::UnreadablePattern {
-            scan.rejected.push(RejectedPattern::new(
-                "stale-row",
-                "postcard: unexpected end of input",
-            ));
-        }
-        Ok(scan)
-    }
-}
-
-impl StorageBackendCapabilities for Stub {}
-
-fn episode() -> Episode {
-    Episode::new(
-        "a task".to_string(),
-        TaskContext::default(),
-        TaskType::Testing,
-    )
-}
-
-fn memory_with(stub: Arc<Stub>) -> SelfLearningMemory {
-    let backend: Arc<dyn StorageBackend> = stub;
-    SelfLearningMemory::with_storage(
-        MemoryConfig {
-            quality_threshold: 0.0,
-            batch_config: None,
-            ..MemoryConfig::default()
-        },
-        Arc::clone(&backend),
-        backend,
-    )
-}
-
-fn stub(behaviour: Behaviour) -> Arc<Stub> {
-    Arc::new(Stub {
-        behaviour,
-        episode_writes: AtomicUsize::new(0),
-        pattern_writes: AtomicUsize::new(0),
-        fail_writes: false,
-    })
-}
-
-fn scratch() -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("target")
-        .join("backup-archive-stub")
-        .join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&dir).expect("scratch directory");
-    dir
-}
-
-async fn export(behaviour: Behaviour) -> anyhow::Result<super::types::BackupResult> {
-    plan_create(
-        &memory_with(stub(behaviour)),
+    let error = plan_create(
+        &memory_with(stub),
         &Config::default(),
-        scratch(),
+        archive.clone(),
         BackupFormat::Json,
         false,
-        true,
+        false,
     )
     .await
+    .expect_err("a duplicate episode id must not be published");
+
+    assert!(error.to_string().contains("duplicate"), "{error}");
+    assert!(!archive.exists(), "a refused export must write no archive");
 }
 
 #[tokio::test]
@@ -285,8 +130,10 @@ async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
     let dir = scratch();
     let stub = Arc::new(Stub {
         behaviour: Behaviour::Empty,
+        scan: Scan::Unsupported,
         episode_writes: AtomicUsize::new(0),
         pattern_writes: AtomicUsize::new(0),
+        paged_calls: AtomicUsize::new(0),
         fail_writes: true,
     });
     let memory = memory_with(stub);
@@ -371,6 +218,13 @@ async fn the_double_answers_every_implemented_method() {
             .expect("metadata query")
             .len(),
         0
+    );
+    assert!(
+        matches!(
+            stub.scan_all_episodes().await,
+            Err(Error::CapabilityUnavailable { operation }) if operation == "scan_all_episodes"
+        ),
+        "the double reports the single-pass read as unsupported"
     );
     stub.store_embedding("id", vec![0.0])
         .await

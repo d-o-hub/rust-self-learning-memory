@@ -278,6 +278,11 @@ justification = "Delegates to the required get_episode: a backend whose read pat
 # ---------------------------------------------------------------------------
 
 [[method]]
+name = "scan_all_episodes"
+classification = "fail-closed"
+justification = "The default raises Error::CapabilityUnavailable with no capability predicate to name, which tells the whole-store caller to page instead; backing an export with a fabricated empty list would publish an empty archive."
+
+[[method]]
 name = "query_episodes_modified_since_paged"
 classification = "fail-closed"
 justification = "The default raises Error::CapabilityUnavailable with no capability predicate to name, so an unpaged backend cannot silently look exhausted; backends with watermark paging override it and callers fall back to the legacy query_episodes_since window."

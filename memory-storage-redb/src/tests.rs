@@ -81,6 +81,9 @@ pub async fn test_store_episodes_batch_empty_and_non_empty() {
 /// the keyset read then orders by `episode_id`, silently losing write order.
 #[tokio::test]
 pub async fn test_store_episodes_batch_preserves_revision_order() {
+    // The decode counter is process-global (issue #1386), so a test that decodes
+    // episodes holds the same guard the decode measurements do.
+    let _guard = crate::decode_counter_guard().await;
     let storage = create_test_storage().await.unwrap();
     let since = chrono::Utc::now() - chrono::Duration::hours(1);
 

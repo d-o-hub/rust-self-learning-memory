@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together.
 
 ### Fixed
+- `backup restore` now plans episodes **and** patterns against the destination before it writes
+  anything (issue #1379). One preflight pass resolves every archive record through the backends'
+  read-only `get_episode`/`get_pattern`: a missing record is planned, an existing one is a conflict
+  kept unless `--force` (both types were previously overwritten by ID, patterns always), and a
+  failed lookup aborts the restore with a non-zero exit and zero writes instead of authorizing one
+  from an undecided `is_ok()`. `RestoreResult` reports planned and skipped counts for each type, the
+  preview and the run share the one plan, and a preview no longer triggers `reconcile_episode`'s
+  cache backfill on a durable hit. An aliased backend handle (the same `Arc` in both slots) is
+  written through once per planned record.
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern
   the backend cannot decode, instead of publishing an archive that silently omits it
   (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it

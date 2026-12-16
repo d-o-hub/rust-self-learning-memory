@@ -94,15 +94,37 @@ async fn a_preview_writes_no_archive_and_creates_no_parent_directory() {
 
 #[tokio::test]
 async fn a_conflicting_episode_is_preserved_without_force() {
-    let memory = memory();
-    let id = memory
+    // A conflict is a record the *destination backend* already holds, so the
+    // test needs a real one: a memory with no storage can never conflict.
+    let store = scratch().join("destination.redb");
+    let backend: std::sync::Arc<dyn StorageBackend> = std::sync::Arc::new(
+        do_memory_storage_redb::RedbStorage::new(&store)
+            .await
+            .expect("redb storage"),
+    );
+    let destination = SelfLearningMemory::with_storage(
+        MemoryConfig {
+            quality_threshold: 0.0,
+            batch_config: None,
+            ..MemoryConfig::default()
+        },
+        std::sync::Arc::clone(&backend),
+        std::sync::Arc::clone(&backend),
+    );
+
+    let seed = memory();
+    let id = seed
         .start_episode(
             "seed".to_string(),
             TaskContext::default(),
             TaskType::Testing,
         )
         .await;
-    let episode = memory.get_episode(id).await.expect("seed episode");
+    let episode = seed.get_episode(id).await.expect("seed episode");
+    backend
+        .store_episode(&episode)
+        .await
+        .expect("seed the destination");
     let dir = scratch();
     let archive = dir.join("backup.json");
     std::fs::write(
@@ -112,7 +134,7 @@ async fn a_conflicting_episode_is_preserved_without_force() {
     .expect("write archive");
 
     let kept = plan_restore(
-        &memory,
+        &destination,
         &Config::default(),
         archive.clone(),
         "backup".to_string(),
@@ -122,13 +144,17 @@ async fn a_conflicting_episode_is_preserved_without_force() {
     .await
     .expect("restore without force");
     assert_eq!(
-        (kept.episodes_skipped, kept.episodes_planned),
-        (1, 0),
+        (
+            kept.episodes_skipped,
+            kept.episodes_planned,
+            kept.episodes_restored
+        ),
+        (1, 0, 0),
         "a conflict is preserved by default"
     );
 
     let forced = plan_restore(
-        &memory,
+        &destination,
         &Config::default(),
         archive,
         "backup".to_string(),
@@ -142,6 +168,7 @@ async fn a_conflicting_episode_is_preserved_without_force() {
         (0, 1),
         "--force replaces the conflicting record"
     );
+    assert_eq!(forced.episodes_restored, 1, "and counts the write");
 }
 
 #[tokio::test]

@@ -4,6 +4,9 @@
 //! the store's episodes and patterns, and `list`, `verify` and `restore` read
 //! that same shape through [`resolve`], so counts, identity and format agree
 //! across processes and a malformed archive is refused before the first write.
+//! `restore` then resolves every record against the destination through
+//! [`restore`], so the preview and the run report one plan and a failed lookup
+//! aborts before anything is written.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +19,7 @@ use crate::output::OutputFormat;
 
 use super::archive::{ARCHIVE_VERSION, Archive};
 use super::types::*;
-use super::{export, resolve};
+use super::{export, resolve, restore};
 
 /// Whether `path` names a directory that should receive a generated filename.
 fn is_directory_target(path: &Path) -> bool {
@@ -219,25 +222,28 @@ pub(super) async fn plan_restore(
         );
     }
 
-    // Resolve ID conflicts against the destination before mutating it.
-    let mut planned = Vec::new();
-    let mut skipped = 0usize;
-    for episode in archive.episodes {
-        let existing = memory.get_episode(episode.episode_id).await.is_ok();
-        match (existing, force) {
-            (true, false) => skipped += 1,
-            _ => planned.push(episode),
-        }
-    }
+    // Resolve every record against the destination before mutating it: a
+    // conflict is skipped unless `--force`, and a lookup that fails aborts here,
+    // with nothing written. The plan is computed once and then either executed
+    // or reported, so a preview describes the restore it would run (#1379).
+    let destinations = export::destinations(memory);
+    let plan = restore::preflight(&destinations, archive.episodes, archive.patterns, force).await?;
 
-    let outcome = export::import(memory, &planned, &archive.patterns, dry_run).await;
+    let outcome = if dry_run {
+        // A preview reports the plan; nothing here touches storage.
+        export::ImportOutcome::default()
+    } else {
+        export::import(&destinations, &plan.episodes, &plan.patterns).await
+    };
 
     let result = RestoreResult {
         backup_id,
         dry_run,
-        episodes_planned: planned.len(),
-        episodes_skipped: skipped,
+        episodes_planned: plan.episodes_planned(),
+        episodes_skipped: plan.episodes_skipped,
         episodes_restored: outcome.episodes_stored,
+        patterns_planned: plan.patterns_planned(),
+        patterns_skipped: plan.patterns_skipped,
         patterns_restored: outcome.patterns_stored,
         #[expect(clippy::cast_possible_truncation)]
         duration_ms: start_time.elapsed().as_millis() as u64,

@@ -87,8 +87,10 @@ if the installed binary is older than the tracked pin or any routing doc disagre
 both probes against only that published version, checksum-verified from the release's
 `checksums.txt`; `scripts/test-do-harness-compat.sh` exercises the failure paths so neither
 probe can pass vacuously. When upstream publishes a new release, install it, run both
-probes against that binary, record the results, and update the pin, version prose, and
-single-entry matrix together.
+probes against that binary, record the results, and update the pin and version prose
+together — both numbers in `scripts/do-harness-version.txt` (`scripts/lib/do-harness-pin.sh`
+refuses a file where they disagree), and no workflow edit: CI resolves the version from
+that file.
 
 ## Self-Correction Protocol
 1. Read the full error output — it includes the failing check.

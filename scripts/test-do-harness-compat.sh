@@ -724,6 +724,164 @@ TOML
     fi
 done
 
+# 21. The tracked version contract has one reader (issue #1387). The parser must refuse
+# every shape of a partial or malformed edit, on local bytes only, and the `harness-compat`
+# job must take its version from that parser instead of a static matrix entry - otherwise
+# an edit that raises one field and forgets the other stays green at the old pin without
+# ever exercising the release it now claims to have validated. Each invalid fixture runs
+# with every downloader stubbed on PATH, so "refused before any download" is asserted, not
+# assumed from the step order in the workflow.
+PINLIB="$ROOT/scripts/lib/do-harness-pin.sh"
+PIN_DIR=$WORK/pin
+NETLOG=$WORK/net-calls.log
+mkdir -p "$PIN_DIR" "$WORK/net"
+: >"$NETLOG"
+for downloader in gh curl wget; do
+    cat >"$WORK/net/$downloader" <<STUB
+#!/usr/bin/env bash
+printf '%s %s\n' "\$0" "\$*" >>"$NETLOG"
+exit 99
+STUB
+    chmod +x "$WORK/net/$downloader"
+done
+
+run_pin() { # $1 = fixture file name under $PIN_DIR
+    RUN_RC=0
+    RUN_OUT=$(
+        env PATH="$WORK/net:$FLOOR_PATH" bash "$PINLIB" "$PIN_DIR/$1" 2>&1
+    ) || RUN_RC=$?
+}
+
+pin_case() { # label, fixture file name, content (printf escapes), expected diagnostic
+    local label="$1" name="$2" content="$3" want="$4"
+    printf '%b' "$content" >"$PIN_DIR/$name"
+    run_pin "$name"
+    if [[ "$RUN_RC" -eq 0 ]]; then
+        fail "$label (the parser accepted an invalid file)"
+        return
+    fi
+    if ! grep -qF -- "$want" <<<"$RUN_OUT"; then
+        fail "$label (rc=$RUN_RC, wanted '$want')"
+        return
+    fi
+    if [[ -s "$NETLOG" ]]; then
+        fail "$label (the refusal reached the network: $(tr '\n' ' ' <"$NETLOG"))"
+        return
+    fi
+    pass "$label"
+}
+
+pin_case "the issue's reproduction (validated_through newer) is refused" \
+    "ceiling-ahead.txt" 'pin = "0.11.0"\nvalidated_through = "0.11.1"\n' \
+    'pin = "0.11.0" but validated_through = "0.11.1" (line 2)'
+pin_case "the other direction (pin newer) is refused" \
+    "pin-ahead.txt" 'pin = "0.11.1"\nvalidated_through = "0.11.0"\n' \
+    'pin = "0.11.1" but validated_through = "0.11.0"'
+pin_case "a duplicate pin key is refused even with the same value" \
+    "dup-pin.txt" 'pin = "0.11.0"\npin = "0.11.0"\nvalidated_through = "0.11.0"\n' \
+    "dup-pin.txt:2: duplicate 'pin' key (already defined on line 1)"
+pin_case "a duplicate validated_through key is refused" \
+    "dup-ceiling.txt" 'pin = "0.11.0"\nvalidated_through = "0.11.0"\nvalidated_through = "0.11.0"\n' \
+    "dup-ceiling.txt:3: duplicate 'validated_through' key"
+pin_case "an empty value is refused" \
+    "empty.txt" 'pin = ""\nvalidated_through = ""\n' "'pin' is empty"
+pin_case "a leading 'v' is refused" \
+    "leading-v.txt" 'pin = "v0.11.0"\nvalidated_through = "v0.11.0"\n' \
+    "'pin = \"v0.11.0\"' is not a bare MAJOR.MINOR.PATCH version"
+pin_case "a two-component version is refused" \
+    "two-part.txt" 'pin = "0.11"\nvalidated_through = "0.11"\n' \
+    "'pin = \"0.11\"' is not a bare MAJOR.MINOR.PATCH version"
+pin_case "a prerelease suffix is refused" \
+    "prerelease.txt" 'pin = "0.11.0-rc.1"\nvalidated_through = "0.11.0-rc.1"\n' \
+    "'pin = \"0.11.0-rc.1\"' is not a bare MAJOR.MINOR.PATCH version"
+pin_case "an unquoted value is refused" \
+    "unquoted.txt" 'pin = 0.11.0\nvalidated_through = "0.11.0"\n' \
+    "must be a double-quoted string"
+pin_case "a missing validated_through key is refused" \
+    "no-ceiling.txt" 'pin = "0.11.0"\n' \
+    "no 'validated_through = \"MAJOR.MINOR.PATCH\"' line"
+pin_case "a missing pin key is refused" \
+    "no-pin.txt" 'validated_through = "0.11.0"\n' \
+    "no 'pin = \"MAJOR.MINOR.PATCH\"' line"
+
+run_pin "not-there.txt"
+if [[ "$RUN_RC" -ne 0 ]] && grep -qF 'no such file' <<<"$RUN_OUT" && [[ ! -s "$NETLOG" ]]; then
+    pass "a missing version file is refused"
+else
+    fail "a missing version file is refused (rc=$RUN_RC)"
+fi
+
+# The positive control: a synchronized bump resolves to exactly the bumped release, so no
+# workflow edit is part of a bump (the job-wiring checks below prove the job has no copy).
+printf '%b' 'pin = "0.12.0"\nvalidated_through = "0.12.0"\n' >"$PIN_DIR/bump.txt"
+run_pin "bump.txt"
+if [[ "$RUN_RC" -eq 0 && "$RUN_OUT" == "0.12.0" ]]; then
+    pass "a synchronized bump selects exactly the tracked release (0.12.0)"
+else
+    fail "a synchronized bump selects exactly the tracked release (rc=$RUN_RC, got '$RUN_OUT')"
+fi
+
+# The probe must refuse the same file before it resolves - let alone runs - a binary.
+build_repo_fixture "$ROOT_OK"
+printf 'pin = "0.7.0"\nvalidated_through = "0.7.1"\n' >"$ROOT_OK/scripts/do-harness-version.txt"
+RECORDER=$WORK/recording-do-harness
+cat >"$RECORDER" <<'REC'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RECORD_LOG"
+exit 0
+REC
+chmod +x "$RECORDER"
+RECORD_LOG=$WORK/binary-calls.log
+: >"$RECORD_LOG"
+clear_env
+RUN_RC=0
+RUN_OUT=$(
+    env PATH="$WORK/net:$FLOOR_PATH" DO_HARNESS_BIN="$RECORDER" RECORD_LOG="$RECORD_LOG" \
+        bash "$COMPAT" --root "$ROOT_OK" 2>&1
+) || RUN_RC=$?
+if [[ "$RUN_RC" -eq 1 ]] &&
+    grep -qF 'is not a usable version contract' <<<"$RUN_OUT" &&
+    [[ ! -s "$RECORD_LOG" ]] && [[ ! -s "$NETLOG" ]]; then
+    pass "the probe refuses a divergent pin file before resolving a binary"
+else
+    fail "the probe refuses a divergent pin file before resolving a binary (rc=$RUN_RC)"
+fi
+build_repo_fixture "$ROOT_OK"
+
+# The job's own wiring: one parser, invoked before any download, and no version literal to
+# keep in step with the tracked file. A static value here is exactly the partial-edit hole
+# the issue describes, so the absence of one is part of the contract. Comments are stripped
+# first: this section's own prose names the matrix it replaced, and that is not a value.
+RUN_OUT=""
+WORKFLOW="$ROOT/.github/workflows/skill-evals.yml"
+JOB_BLOCK=$(awk '/^  harness-compat:/ { inside = 1 } inside && /^  [a-z][a-zA-Z0-9_-]*:/ && !/^  harness-compat:/ { exit } inside { print }' "$WORKFLOW")
+JOB_CODE=$(awk '{ sub(/[[:space:]]#.*$/, "") } NF { print }' <<<"$JOB_BLOCK")
+if [[ -n "$JOB_BLOCK" ]] && grep -qF 'bash scripts/lib/do-harness-pin.sh' <<<"$JOB_BLOCK"; then
+    pass "the harness-compat job resolves the version through the shared parser"
+else
+    fail "the harness-compat job does not resolve the version through the shared parser"
+fi
+PIN_AT=$(grep -nF 'bash scripts/lib/do-harness-pin.sh' <<<"$JOB_BLOCK" | head -1 | cut -d: -f1)
+DOWNLOAD_AT=$(grep -nF 'gh release download' <<<"$JOB_BLOCK" | head -1 | cut -d: -f1)
+if [[ -n "$PIN_AT" && -n "$DOWNLOAD_AT" && "$PIN_AT" -lt "$DOWNLOAD_AT" ]]; then
+    pass "the version is resolved before anything is downloaded"
+else
+    fail "the version is not resolved before anything is downloaded (resolve=$PIN_AT download=$DOWNLOAD_AT)"
+fi
+LITERALS=$(grep -nE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$JOB_CODE" || true)
+if [[ -z "$LITERALS" && "$JOB_CODE" != *matrix* ]]; then
+    pass "the job carries no version literal and no matrix entry"
+else
+    printf '%s\n' "$LITERALS" >&2
+    fail "the job still carries a version literal or a matrix entry"
+fi
+if grep -qF -- "--expect-version \"\$DH_VERSION\"" <<<"$JOB_BLOCK" &&
+    grep -qF -- "--expect-sha256 \"\$DH_BINARY_SHA256\"" <<<"$JOB_BLOCK"; then
+    pass "the exact-version assertion and the checksum use the resolved value"
+else
+    fail "the exact-version assertion or the checksum does not use the resolved value"
+fi
+
 echo
 if [[ "$FAILURES" -gt 0 ]]; then
     echo "HARNESS VIOLATION: harness-compat-contract - $FAILURES contract case(s) failed" >&2

@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together.
 
 ### Fixed
+- The tracked harness contract is read by one parser, so a partial bump can no longer pass.
+  `pin` and `validated_through` in `scripts/do-harness-version.txt` must name the same
+  release, and `scripts/lib/do-harness-pin.sh` — run by both `scripts/check-do-harness-compat.sh`
+  and the `harness-compat` job — refuses a missing file, a missing or duplicated key, an empty
+  or malformed value, and any disagreement between the two fields, naming the offending line
+  before anything is downloaded (issue #1387). The job's one-entry matrix is gone: it accepted
+  a value matching either field, so raising `validated_through` alone left the previous pin
+  green while nothing exercised the newly claimed version. A synchronized bump is now one file
+  and no YAML edit.
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern
   the backend cannot decode, instead of publishing an archive that silently omits it
   (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it

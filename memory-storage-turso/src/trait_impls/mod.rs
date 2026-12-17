@@ -182,6 +182,10 @@ impl StorageBackend for super::TursoStorage {
         super::TursoStorage::get_episode_pattern_relationships(self, episode_id).await
     }
 
+    async fn remove_episode_pattern_relationship(&self, relationship_id: uuid::Uuid) -> Result<()> {
+        super::TursoStorage::remove_episode_pattern_relationship(self, relationship_id).await
+    }
+
     async fn get_weighted_neighbors(
         &self,
         episode_id: uuid::Uuid,

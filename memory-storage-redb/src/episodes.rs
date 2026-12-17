@@ -277,6 +277,18 @@ impl RedbStorage {
     }
 
     /// Delete an episode from cache
+    ///
+    /// The episode row, its revision, its summary, every relationship where it is
+    /// an endpoint, its episode↔pattern links and its vectors are removed in ONE
+    /// write transaction (issue #1382). Either all of them go or none does, so the
+    /// cache can never serve an edge or a vector whose episode is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the cache's own error when a table cannot be opened, read or
+    /// written. A failed removal is reported instead of being dropped: the
+    /// episode's rows may then be gone while a reference survives, and replaying
+    /// the deletion finishes the cleanup.
     pub async fn delete_episode(&self, episode_id: Uuid) -> Result<()> {
         debug!("Deleting episode from cache: {}", episode_id);
         let db = Arc::clone(&self.db);
@@ -311,8 +323,15 @@ impl RedbStorage {
                 let mut summaries = write_txn.open_table(SUMMARIES_TABLE).map_err(|e| {
                     Error::Storage(format!("Failed to open summaries table: {}", e))
                 })?;
-                let _ = summaries.remove(episode_id_str.as_str());
+                summaries.remove(episode_id_str.as_str()).map_err(|e| {
+                    Error::Storage(format!("Failed to remove episode summary: {}", e))
+                })?;
             }
+
+            // Relationships, pattern links and vectors live in tables keyed by
+            // their own id, so nothing cascades: they are removed here, in the
+            // same transaction as the episode row.
+            crate::episode_references::remove_episode_references(&write_txn, episode_id)?;
 
             write_txn
                 .commit()
@@ -337,6 +356,11 @@ impl RedbStorage {
     }
 
     /// Clean up expired or low-value episodes according to `policy` (WG-075).
+    ///
+    /// `delete_episode` already reclaims the episode's relationships, pattern
+    /// links, vectors and summary in one transaction, so retention no longer
+    /// repeats a partial version of that cleanup (issue #1382): an incomplete
+    /// delete is reported and retried instead of being counted.
     pub async fn cleanup_episodes(&self, policy: &EpisodeRetentionPolicy) -> Result<CleanupResult> {
         let started = Instant::now();
         let episodes = self.get_all_episodes(&RedbQuery::default()).await?;
@@ -344,10 +368,7 @@ impl RedbStorage {
 
         for id in to_delete {
             match self.delete_episode(id).await {
-                Ok(()) => {
-                    let _ = self.delete_embedding_impl(&id.to_string()).await;
-                    result.add_deleted(id);
-                }
+                Ok(()) => result.add_deleted(id),
                 Err(e) => result.add_error(format!("{id}: {e}")),
             }
         }

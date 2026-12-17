@@ -351,23 +351,20 @@ impl SelfLearningMemory {
         Ok(result)
     }
 
+    /// One retention delete, routed through the same path as a manual deletion.
+    ///
+    /// Retention used to run its own weaker cleanup after `delete_episode`: it
+    /// deleted the embedding under a bare id key (which never matched a stored
+    /// vector), discarded both embedding errors, and skipped the spatiotemporal
+    /// index whenever `try_write` lost the race. `delete_episode` now owns the
+    /// whole deletion, so retention reports its outcome instead of repeating part
+    /// of it (issue #1382). Because an interrupted cleanup leaves the episode's own
+    /// rows already gone, the reported error names the id to retry: a later pass
+    /// cannot rediscover a candidate whose row no longer exists.
     async fn remove_cleaned_episode(&self, id: Uuid, result: &mut crate::episode::CleanupResult) {
-        if let Err(e) = self.delete_episode(id).await {
-            result.add_error(format!("{id}: {e}"));
-            return;
+        match self.delete_episode(id).await {
+            Ok(()) => result.add_deleted(id),
+            Err(e) => result.add_error(format!("{id}: {e}")),
         }
-        let id_str = id.to_string();
-        if let Some(cache) = &self.cache_storage {
-            let _ = cache.delete_embedding(&id_str).await;
-        }
-        if let Some(turso) = &self.turso_storage {
-            let _ = turso.delete_embedding(&id_str).await;
-        }
-        if let Some(ref index) = self.spatiotemporal_index {
-            if let Ok(mut guard) = index.try_write() {
-                guard.remove(id);
-            }
-        }
-        result.add_deleted(id);
     }
 }

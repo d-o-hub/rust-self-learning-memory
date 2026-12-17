@@ -46,6 +46,11 @@ impl TursoStorage {
     }
 
     /// Clean up expired or low-value episodes according to `policy` (WG-075).
+    ///
+    /// `delete_episode` already reclaims the episode's relationships, pattern
+    /// links, summary, tags and vectors, so retention no longer repeats a partial
+    /// version of that cleanup (issue #1382): an incomplete delete is reported and
+    /// retried instead of being counted.
     pub async fn cleanup_episodes(&self, policy: &EpisodeRetentionPolicy) -> Result<CleanupResult> {
         let started = Instant::now();
         let episodes = self.list_episodes_for_cleanup().await?;
@@ -53,10 +58,7 @@ impl TursoStorage {
 
         for id in to_delete {
             match self.delete_episode(id).await {
-                Ok(()) => {
-                    let _ = self.delete_embedding_backend(&id.to_string()).await;
-                    result.add_deleted(id);
-                }
+                Ok(()) => result.add_deleted(id),
                 Err(e) => result.add_error(format!("{id}: {e}")),
             }
         }

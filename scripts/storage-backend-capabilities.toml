@@ -105,6 +105,13 @@ gate_kind = "error"
 justification = "The default body raises Error::CapabilityUnavailable; only backends advertising supports_relationship_persistence may use it durably."
 
 [[method]]
+name = "remove_episode_pattern_relationship"
+classification = "capability-gated"
+capability = "supports_relationship_persistence"
+gate_kind = "error"
+justification = "The default body raises Error::CapabilityUnavailable; only backends advertising supports_relationship_persistence may use it durably."
+
+[[method]]
 name = "get_episode_pattern_relationships"
 classification = "capability-gated"
 capability = "supports_relationship_persistence"

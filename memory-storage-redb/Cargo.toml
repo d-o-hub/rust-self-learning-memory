@@ -49,6 +49,9 @@ parking_lot = "0.13.0"
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 proptest = "1.11"
+# Shared episode-deletion fixture, so the cache and Turso cascade tests seed one
+# graph instead of copying it (issue #1382).
+do-memory-test-utils = { path = "../test-utils", features = ["redb"] }
 
 # In-process memory operations - focus on unsafe code and memory safety
 

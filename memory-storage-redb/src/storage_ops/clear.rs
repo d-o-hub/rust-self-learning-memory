@@ -212,19 +212,36 @@ impl RedbStorage {
 mod tests {
     use super::*;
 
+    /// A store with one episode in it, in its own temporary file.
+    async fn seeded_storage(
+        dir: &tempfile::TempDir,
+        name: &str,
+    ) -> (RedbStorage, do_memory_core::Episode) {
+        let storage = RedbStorage::new(&dir.path().join(name))
+            .await
+            .expect("open redb");
+        let episode = do_memory_core::Episode::new(
+            "seeded".to_string(),
+            do_memory_core::TaskContext::default(),
+            do_memory_core::TaskType::Testing,
+        );
+        storage.store_episode(&episode).await.expect("seed episode");
+        (storage, episode)
+    }
+
     /// Issue #1391: an iterator error is a read failure, not an entry to skip.
-    /// The collector names the table so the operator can see which pass failed,
-    /// and it fails on the first one instead of returning a short key list the
-    /// caller would clear around.
+    /// The collector names the table, carries the cause, and fails rather than
+    /// returning the short key list the old `filter_map` produced; a healthy
+    /// read keeps every key in order.
     #[test]
-    fn collect_keys_propagates_an_item_error_with_the_table_name() {
-        let items = vec![
+    fn collect_keys_reports_an_unreadable_entry_and_keeps_order_when_healthy() {
+        let broken: Vec<std::result::Result<(&str, ()), Error>> = vec![
             Ok(("first", ())),
             Err(Error::Storage("simulated read failure".to_string())),
             Ok(("third", ())),
         ];
         let error =
-            RedbStorage::collect_keys("patterns", items.into_iter(), |(key, ())| key.to_string())
+            RedbStorage::collect_keys("patterns", broken.into_iter(), |(key, ())| key.to_string())
                 .expect_err("an unreadable entry must fail the collection");
         let message = error.to_string();
         assert!(message.contains("patterns"), "table not named: {message}");
@@ -232,114 +249,96 @@ mod tests {
             message.contains("simulated read failure"),
             "cause not carried: {message}"
         );
-    }
 
-    #[test]
-    fn collect_keys_returns_every_key_in_order_when_the_read_succeeds() {
-        let items: Vec<std::result::Result<(&str, ()), Error>> =
+        let healthy: Vec<std::result::Result<(&str, ()), Error>> =
             vec![Ok(("first", ())), Ok(("second", ()))];
         let keys =
-            RedbStorage::collect_keys("metadata", items.into_iter(), |(key, ())| key.to_string())
+            RedbStorage::collect_keys("metadata", healthy.into_iter(), |(key, ())| key.to_string())
                 .expect("a healthy read collects");
         assert_eq!(keys, vec!["first".to_string(), "second".to_string()]);
     }
 
     /// The clearing pass collects every key before it removes one, so a failure
-    /// aborts the transaction. This pins the guarantee that an aborted clear
-    /// leaves the earlier tables untouched (issue #1391, acceptance 2).
+    /// aborts the transaction: this pins that an uncommitted clear keeps the
+    /// rows it had already removed (issue #1391, acceptance 2).
     #[tokio::test]
     async fn an_aborted_clear_transaction_keeps_the_rows_it_had_cleared() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("abort.redb");
-        let storage = RedbStorage::new(&path).await.expect("open redb");
-        let episode = do_memory_core::Episode::new(
-            "kept".to_string(),
-            do_memory_core::TaskContext::default(),
-            do_memory_core::TaskType::Testing,
-        );
-        storage.store_episode(&episode).await.expect("seed");
+        let (storage, episode) = seeded_storage(&dir, "abort.redb").await;
 
-        {
-            let db = Arc::clone(&storage.db);
-            let outcome: Result<()> = tokio::task::spawn_blocking(move || {
-                let write_txn = db
-                    .begin_write()
-                    .map_err(|e| Error::Storage(format!("begin: {e}")))?;
-                {
-                    let mut table = write_txn
-                        .open_table(EPISODES_TABLE)
-                        .map_err(|e| Error::Storage(format!("open: {e}")))?;
-                    let keys = RedbStorage::collect_keys(
-                        "episodes",
-                        table
-                            .iter()
-                            .map_err(|e| Error::Storage(format!("iterate: {e}")))?,
-                        |(key, _value)| key.value().to_string(),
-                    )?;
-                    for key in keys {
-                        table
-                            .remove(key.as_str())
-                            .map_err(|e| Error::Storage(format!("remove: {e}")))?;
-                    }
+        let db = Arc::clone(&storage.db);
+        let outcome: Result<()> = tokio::task::spawn_blocking(move || {
+            let write_txn = db
+                .begin_write()
+                .map_err(|e| Error::Storage(format!("begin: {e}")))?;
+            {
+                let mut table = write_txn
+                    .open_table(EPISODES_TABLE)
+                    .map_err(|e| Error::Storage(format!("open: {e}")))?;
+                let keys = RedbStorage::collect_keys(
+                    "episodes",
+                    table
+                        .iter()
+                        .map_err(|e| Error::Storage(format!("iterate: {e}")))?,
+                    |(key, _value)| key.value().to_string(),
+                )?;
+                for key in keys {
+                    table
+                        .remove(key.as_str())
+                        .map_err(|e| Error::Storage(format!("remove: {e}")))?;
                 }
-                // A later table fails to read: the pass returns before the commit.
-                Err::<(), Error>(Error::Storage(
-                    "simulated failure after the episodes table was cleared".to_string(),
-                ))
-            })
-            .await
-            .expect("join");
-            assert!(outcome.is_err(), "the pass must fail");
-        }
+            }
+            // A later table fails to read: the pass returns before the commit.
+            Err::<(), Error>(Error::Storage(
+                "simulated failure after the episodes table was cleared".to_string(),
+            ))
+        })
+        .await
+        .expect("join");
+        assert!(outcome.is_err(), "the pass must fail");
 
-        let survived = storage
-            .get_episode(episode.episode_id)
-            .await
-            .expect("read after the aborted clear");
-        assert!(
-            survived.is_some(),
-            "an uncommitted clear must not erase the rows it removed"
-        );
-    }
-
-    /// Both public paths still clear populated storage and leave it usable
-    /// (issue #1391, acceptance 3).
-    #[tokio::test]
-    async fn both_public_clear_paths_empty_populated_storage() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("clear.redb");
-        let storage = RedbStorage::new(&path).await.expect("open redb");
-        let episode = do_memory_core::Episode::new(
-            "cleared".to_string(),
-            do_memory_core::TaskContext::default(),
-            do_memory_core::TaskType::Testing,
-        );
-        storage.store_episode(&episode).await.expect("seed");
-
-        storage.reset_all_tables().await.expect("explicit reset");
         assert!(
             storage
                 .get_episode(episode.episode_id)
                 .await
+                .expect("read after the aborted clear")
+                .is_some(),
+            "an uncommitted clear must not erase the rows it removed"
+        );
+    }
+
+    /// Both public paths still empty populated storage and leave it writable
+    /// (issue #1391, acceptance 3).
+    #[tokio::test]
+    async fn both_public_clear_paths_empty_populated_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let (storage, episode) = seeded_storage(&dir, "clear.redb").await;
+
+        storage.reset_all_tables().await.expect("explicit reset");
+        assert_eq!(
+            storage
+                .get_episode(episode.episode_id)
+                .await
                 .expect("read after reset")
-                .is_none(),
+                .map(|found| found.episode_id),
+            None,
             "reset must erase the episode"
         );
 
         storage.store_episode(&episode).await.expect("seed again");
         storage.clear_all().await.expect("legacy clear");
-        assert!(
+        assert_eq!(
             storage
                 .get_episode(episode.episode_id)
                 .await
                 .expect("read after clear")
-                .is_none(),
+                .map(|found| found.episode_id),
+            None,
             "the legacy path clears the same tables"
         );
-        // The store stays usable after both paths.
         storage
             .store_episode(&episode)
             .await
-            .expect("usable after clear");
+            .expect("the store stays usable");
     }
 }

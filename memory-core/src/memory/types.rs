@@ -177,9 +177,8 @@ pub struct SelfLearningMemory {
     pub(super) event_emitter: Arc<dyn EventEmitter>,
 
     // S1.4b — capacity eviction partial-failure reconciliation
-    /// Pending backend delete failures from capacity eviction
-    pub(super) pending_eviction_failures:
-        Arc<tokio::sync::RwLock<Vec<super::eviction::EvictionBackendFailure>>>,
+    /// Identity-stamped queue of backend delete failures awaiting retry (#1381)
+    pub(super) eviction_failures: Arc<super::eviction_queue::EvictionFailureQueue>,
 
     // F4.2 — durable operation journal (eviction / delete intents)
     /// Append-only journal for multi-backend repair

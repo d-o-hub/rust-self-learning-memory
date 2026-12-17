@@ -298,8 +298,10 @@ impl SelfLearningMemory {
                     .await;
                     let op_id = Uuid::new_v4();
                     if outcome.needs_reconciliation() {
-                        let mut pending = self.pending_eviction_failures.write().await;
-                        pending.extend(outcome.failures.clone());
+                        // Enqueue under a fresh identity before journaling, so a
+                        // reconciliation pass that is already in flight cannot
+                        // mistake these rows for ones it processed (#1381).
+                        self.eviction_failures.enqueue(&outcome.failures).await;
                         self.op_journal
                             .record_eviction_failures(op_id, &outcome.failures)
                             .await;

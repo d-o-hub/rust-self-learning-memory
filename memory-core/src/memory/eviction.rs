@@ -133,48 +133,77 @@ pub async fn delete_evicted_from_backends(
 }
 
 use super::SelfLearningMemory;
+use super::eviction_queue::{EvictionRetryOutcome, QueuedEvictionFailure};
 
 impl SelfLearningMemory {
     /// Pending capacity-eviction backend failures (S1.4b).
     pub async fn pending_eviction_failures(&self) -> Vec<EvictionBackendFailure> {
-        self.pending_eviction_failures.read().await.clone()
+        self.eviction_failures.pending().await
     }
 
     /// Retry durable deletes for prior partial capacity evictions.
     ///
-    /// Returns the failures that still remain after the retry attempt.
+    /// Returns the failures that are still queued when the pass returns, so the
+    /// caller's count always matches the queue (issue #1381).
+    ///
+    /// A pass is serialized against every other pass: it holds the queue's pass
+    /// guard while it retries, so two concurrent reconcilers can never retry the
+    /// same row. Backend I/O runs with no queue lock held, and rows are only
+    /// removed after their retry finished — dropping this future mid-retry
+    /// therefore leaves every unprocessed row queued.
+    ///
+    /// Rows appended while the pass awaited keep their own identity and survive
+    /// it, including a second failure for an episode id the pass just retried;
+    /// the pass updates only the rows it processed, matched by identity.
     ///
     /// # Errors
     /// Propagates unexpected storage errors only when the reconciliation
     /// helper itself fails; per-backend delete errors are captured as
     /// remaining failures.
     pub async fn reconcile_pending_evictions(&self) -> Result<Vec<EvictionBackendFailure>> {
-        let snapshot = {
-            let pending = self.pending_eviction_failures.read().await;
-            pending.clone()
-        };
+        // Serialize passes. The guard spans the backend I/O below on purpose: it
+        // orders passes, it does not protect queue data.
+        let _pass = self.eviction_failures.begin_pass().await;
+
+        let snapshot: Vec<QueuedEvictionFailure> = self.eviction_failures.snapshot().await;
         if snapshot.is_empty() {
             return Ok(Vec::new());
         }
 
-        let remaining = reconcile_eviction_failures(
-            &snapshot,
-            self.cache_storage.as_ref(),
-            self.turso_storage.as_ref(),
-        )
-        .await?;
-
-        {
-            let mut pending = self.pending_eviction_failures.write().await;
-            *pending = remaining.clone();
+        // Backend I/O outside the queue lock, mutating nothing: a cancelled pass
+        // leaves the whole snapshot queued and retryable.
+        let mut outcomes = Vec::with_capacity(snapshot.len());
+        for queued in &snapshot {
+            let still_failing = reconcile_eviction_failures(
+                std::slice::from_ref(&queued.failure),
+                self.cache_storage.as_ref(),
+                self.turso_storage.as_ref(),
+            )
+            .await?;
+            outcomes.push(EvictionRetryOutcome {
+                seq: queued.seq,
+                failure: still_failing.into_iter().next(),
+            });
         }
 
-        // F4.2: re-journal remaining failures under a new op_id for audit trail
-        if !remaining.is_empty() {
+        // Only the processed rows change; anything appended during the awaits
+        // keeps its identity and stays queued.
+        self.eviction_failures.apply(&outcomes).await;
+
+        // F4.2: re-journal the retries that failed again under a new op_id for
+        // the audit trail. Rows appended during this pass were journaled when
+        // they were enqueued.
+        let still_failing: Vec<EvictionBackendFailure> =
+            outcomes.iter().filter_map(|o| o.failure.clone()).collect();
+        if !still_failing.is_empty() {
             self.op_journal
-                .record_eviction_failures(Uuid::new_v4(), &remaining)
+                .record_eviction_failures(Uuid::new_v4(), &still_failing)
                 .await;
         }
+
+        // Report the queue as it stands now, not the processed snapshot: the
+        // caller's count matches the queue when the pass returns.
+        let remaining = self.eviction_failures.pending().await;
 
         if remaining.is_empty() {
             info!("Capacity eviction reconciliation complete; no pending failures");

@@ -184,7 +184,7 @@ pub fn with_config(config: MemoryConfig) -> super::SelfLearningMemory {
         ranking_loaded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         event_sender,
         event_emitter,
-        pending_eviction_failures: Arc::new(RwLock::new(Vec::new())),
+        eviction_failures: Arc::new(super::eviction_queue::EvictionFailureQueue::default()),
         op_journal: Arc::new(super::op_journal::OperationJournal::default()),
     }
 }
@@ -341,7 +341,7 @@ pub fn with_storage(
         ranking_loaded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         event_sender,
         event_emitter,
-        pending_eviction_failures: Arc::new(RwLock::new(Vec::new())),
+        eviction_failures: Arc::new(super::eviction_queue::EvictionFailureQueue::default()),
         op_journal: Arc::new(super::op_journal::OperationJournal::default()),
     };
     match config.durable_write_queue.clone() {

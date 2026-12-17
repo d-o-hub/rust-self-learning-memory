@@ -53,7 +53,7 @@ pub(super) enum Scan {
     Supported { records: usize },
     /// A broken read that hands back one episode id twice.
     RepeatsAnId,
-    /// The read fails outright: a broken backend, not a missing capability.
+    /// A read that fails for a reason other than a missing capability.
     Fails,
 }
 

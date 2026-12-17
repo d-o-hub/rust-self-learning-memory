@@ -12,8 +12,10 @@
 #
 # WHAT IT ASSERTS, all cheap (the full sensor suite stays CI's job):
 #   1. one resolved binary, identified by version and digest, independent of PATH order;
-#   2. that version satisfies scripts/do-harness-version.txt, and the prose pin equals
-#      the same file;
+#   2. that version satisfies the tracked contract in scripts/do-harness-version.txt
+#      (`pin` and `validated_through`, which must name the same release), read by the
+#      shared parser scripts/lib/do-harness-pin.sh that the CI job also uses, and the
+#      prose pin equals the same file;
 #   3. every subcommand and flag this repository's contract cites is still offered;
 #   4. the real do-harness.toml parses, both signal sets resolve to the declared
 #      membership, and every sensor argv path exists on disk;
@@ -78,6 +80,15 @@ finish() {
     fi
     echo "=== do-harness CLI Compatibility Passed (${VERSION:-?} at $RESOLVED) ==="
 }
+
+# ---------------------------------------------------------------- tracked pin contract
+# ONE reader for the tracked file, shared with the resolver step of the `harness-compat`
+# CI job (issue #1387). The probe invokes the shared parser as a program — the same
+# `bash scripts/lib/do-harness-pin.sh` the workflow runs — so the two callers cannot
+# disagree about what the file says and a broken library fails here rather than only in
+# its own tests. Every refusal happens before a binary is resolved, let alone downloaded.
+PIN_LIB="$ROOT/scripts/lib/do-harness-pin.sh"
+[ -r "$PIN_LIB" ] || blocked "the shared pin parser $PIN_LIB is missing, so $PIN_FILE cannot be read."
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -173,11 +184,19 @@ semver_ge() { # 0 when $1 >= $2, componentwise
 
 PIN=""
 CEILING=""
+# The tracked contract requires pin == validated_through, so the shared parser returns
+# exactly one number and this probe never has to decide which field wins — the shape of
+# the old bug, where a file that raised only one field still passed a presence check.
+# Both names are kept because the two checks below mean different things (a floor and a
+# note about a newer binary), even though one parser value backs them.
 read_pin_file() {
-    PIN=$(sed -n 's/^pin[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/$PIN_FILE" | head -1)
-    CEILING=$(sed -n 's/^validated_through[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/$PIN_FILE" | head -1)
-    [[ -n "$PIN" ]] || violation "$PIN_FILE has no parseable pin = \"x.y.z\" line."
-    [[ -n "$CEILING" ]] || violation "$PIN_FILE has no parseable validated_through = \"x.y.z\" line."
+    local parsed
+    if ! parsed=$(bash "$PIN_LIB" "$REPO_ROOT/$PIN_FILE" 2>&1); then
+        violation "$PIN_FILE is not a usable version contract: $parsed"
+        return 1
+    fi
+    PIN="$parsed"
+    CEILING="$parsed"
 }
 
 COMMIT=""
@@ -431,8 +450,14 @@ check_real_sensor() {
 
 main() {
     echo "=== do-harness CLI Compatibility ==="
+    # The tracked file is read first, on local bytes only: an unusable contract must fail
+    # the probe before a binary is resolved, so a malformed pin can never look like a
+    # binary problem (issue #1387).
+    if ! read_pin_file; then
+        note "the tracked version reference is unusable, so no binary, prose pin, option surface or sensor was checked"
+        finish
+    fi
     resolve_binary
-    read_pin_file
     resolve_version
     check_version_against_pin
     check_prose_pin

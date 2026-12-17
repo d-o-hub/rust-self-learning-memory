@@ -324,3 +324,110 @@ async fn a_restore_writes_the_episode_to_the_attached_backend() {
         .await
         .expect("the episode is readable from the backend");
 }
+
+/// Every regular file name in `dir`, sorted.
+fn file_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("list directory")
+        .map(|entry| {
+            entry
+                .expect("directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn staging_names_are_unique_per_invocation_and_sit_beside_the_archive() {
+    let archive = std::path::Path::new("/archives/backup.json");
+    let first = super::commands::staging_sibling(archive, Uuid::new_v4());
+    let second = super::commands::staging_sibling(archive, Uuid::new_v4());
+
+    assert_ne!(
+        first, second,
+        "two invocations must not stage into one file"
+    );
+    assert_eq!(
+        first.parent(),
+        archive.parent(),
+        "staging stays on the target filesystem"
+    );
+    assert_eq!(second.parent(), archive.parent());
+}
+
+#[tokio::test]
+async fn an_export_leaves_no_staging_file_behind() {
+    let memory = attached().await;
+    let dir = scratch();
+    let archive = dir.join("backup.json");
+
+    plan_create(
+        &memory,
+        &Config::default(),
+        archive.clone(),
+        BackupFormat::Json,
+        false,
+        false,
+    )
+    .await
+    .expect("export");
+
+    assert_eq!(
+        file_names(&dir),
+        vec!["backup.json".to_string()],
+        "the staged bytes are renamed, not left beside the archive"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_exports_to_one_path_each_publish_a_complete_archive() {
+    let memory = attached().await;
+    let dir = scratch();
+    let archive = dir.join("backup.json");
+
+    let config = Config::default();
+    let (first, second) = tokio::join!(
+        plan_create(
+            &memory,
+            &config,
+            archive.clone(),
+            BackupFormat::Json,
+            false,
+            false
+        ),
+        plan_create(
+            &memory,
+            &config,
+            archive.clone(),
+            BackupFormat::Json,
+            false,
+            false
+        )
+    );
+    let first = first.expect("the first concurrent export publishes");
+    let second = second.expect("the second concurrent export publishes");
+    assert_ne!(
+        first.backup_id, second.backup_id,
+        "each invocation has its own identity"
+    );
+
+    assert_eq!(
+        file_names(&dir),
+        vec!["backup.json".to_string()],
+        "neither invocation leaves a staging file behind"
+    );
+    let text = std::fs::read_to_string(&archive).expect("read the published archive");
+    let published: serde_json::Value =
+        serde_json::from_str(&text).expect("a complete JSON archive");
+    let published_id = published["backup_id"]
+        .as_str()
+        .expect("the published archive carries the envelope");
+    assert!(
+        published_id == first.backup_id || published_id == second.backup_id,
+        "the archive is one invocation's bytes, not a mixture: {published_id}"
+    );
+}

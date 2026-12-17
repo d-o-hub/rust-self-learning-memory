@@ -51,32 +51,6 @@ async fn an_export_uses_one_scan_when_the_backend_supports_it() {
     );
 }
 
-/// A scan that fails is an error, not an absent capability: paging instead
-/// would hide a broken read behind the fallback.
-#[tokio::test]
-async fn an_export_reports_a_failed_scan() {
-    let dir = scratch();
-    let archive = dir.join("failed-scan.json");
-    let stub = stub_with(Behaviour::Empty, Scan::Fails);
-
-    let error = plan_create(
-        &memory_with(stub),
-        &Config::default(),
-        archive.clone(),
-        BackupFormat::Json,
-        false,
-        false,
-    )
-    .await
-    .expect_err("a failed scan must not be reported as a backup");
-
-    assert!(
-        format!("{error:#}").contains("scan episodes"),
-        "the failed read is named: {error:#}"
-    );
-    assert!(!archive.exists(), "a refused export writes no archive");
-}
-
 /// A scan that returns one id twice would ship an archive that cannot be
 /// verified, so the export refuses it and writes nothing.
 #[tokio::test]
@@ -98,6 +72,37 @@ async fn an_export_refuses_a_scan_that_repeats_an_episode_id() {
 
     assert!(error.to_string().contains("duplicate"), "{error}");
     assert!(!archive.exists(), "a refused export must write no archive");
+}
+
+/// A whole-store read that fails for a reason other than a missing capability
+/// is the backend's failure, not an invitation to page: the export reports it
+/// with its own context and publishes nothing (#1386).
+#[tokio::test]
+async fn an_export_reports_a_scan_that_fails() {
+    let dir = scratch();
+    let archive = dir.join("scan-failed.json");
+    let stub = stub_with(Behaviour::Empty, Scan::Fails);
+
+    let error = plan_create(
+        &memory_with(stub),
+        &Config::default(),
+        archive.clone(),
+        BackupFormat::Json,
+        false,
+        false,
+    )
+    .await
+    .expect_err("a failing scan must not be reported as a backup");
+
+    let message = format!("{error:#}");
+    assert!(message.contains("scan episodes"), "{message}");
+    assert!(message.contains("stub scan failed"), "{message}");
+    assert!(!archive.exists(), "a failed export writes no archive");
+    assert_eq!(
+        std::fs::read_dir(&dir).expect("list directory").count(),
+        0,
+        "and leaves no staging file behind"
+    );
 }
 
 #[tokio::test]

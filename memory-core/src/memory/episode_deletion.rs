@@ -2,7 +2,9 @@
 //!
 //! Kept separate from [`super::management`] so the deletion contract - which
 //! spans the in-memory fallback and every configured backend - stays within the
-//! repository's per-file size ceiling.
+//! repository's per-file size ceiling. The reference sweep that finishes a
+//! deletion lives in [`super::episode_cleanup`] and is shared with retention
+//! (issue #1382).
 
 use crate::error::{Error, Result};
 use std::sync::Arc;
@@ -18,6 +20,10 @@ impl SelfLearningMemory {
     /// - In-memory cache
     /// - Cache storage (redb)
     /// - Durable storage (Turso)
+    ///
+    /// and then reclaims everything that referenced it: incident relationships in
+    /// both directions, episode↔pattern links, the episode embedding, and the
+    /// spatiotemporal index entry (issue #1382).
     ///
     /// **Warning**: This operation cannot be undone. The episode and all associated
     /// data will be permanently deleted.
@@ -35,7 +41,10 @@ impl SelfLearningMemory {
     /// Returns `Error::NotFound` if the episode doesn't exist in any storage backend.
     /// Returns the backend's own error if reading the episode fails.
     /// Returns [`Error::PartialDeletion`] when at least one backend still holds the
-    /// episode, listing every backend that failed. The call is safe to retry.
+    /// episode, or when a reference could not be reclaimed after the episode's own
+    /// rows were gone, listing every failed step. The call is safe to retry: a
+    /// retry of an interrupted run finishes the remaining references, and reports
+    /// `NotFound` only when there was nothing left to reclaim.
     ///
     /// # Examples
     ///
@@ -94,8 +103,20 @@ impl SelfLearningMemory {
                 }
             }
         }
+
         if !exists {
-            return Err(Error::NotFound(episode_id));
+            // The rows are gone, but a previous attempt may have stopped before
+            // reclaiming the references (issue #1382). Finishing that sweep *is*
+            // the retry, so it reports `NotFound` only when it had nothing to do.
+            self.forget_in_memory_episode(episode_id).await;
+            if self.clean_episode_references(episode_id).await? == 0 {
+                return Err(Error::NotFound(episode_id));
+            }
+            info!(
+                "Completed the interrupted cleanup of deleted episode: {}",
+                episode_id
+            );
+            return Ok(());
         }
 
         // Every distinct tier must agree before the deletion counts as done: a tier
@@ -123,6 +144,22 @@ impl SelfLearningMemory {
         }
 
         // Drop in-memory state only after every backend agreed.
+        self.forget_in_memory_episode(episode_id).await;
+
+        // ONE cleanup path, shared with retention (issue #1382). A failure here is
+        // reported after the episode's own rows are gone, which the retry branch
+        // above recognises.
+        self.clean_episode_references(episode_id).await?;
+
+        info!("Successfully deleted episode: {}", episode_id);
+        Ok(())
+    }
+
+    /// Drop this episode's process-local caches.
+    ///
+    /// Idempotent, so both the completed path and an interrupted-deletion retry
+    /// can call it before the reference sweep.
+    async fn forget_in_memory_episode(&self, episode_id: Uuid) {
         {
             let mut episodes = self.episodes_fallback.write().await;
             episodes.remove(&episode_id);
@@ -135,16 +172,15 @@ impl SelfLearningMemory {
             let mut buffers = self.step_buffers.write().await;
             buffers.remove(&episode_id);
         }
-
-        info!("Successfully deleted episode: {}", episode_id);
-        Ok(())
     }
 
     /// Episode storage tiers, collapsing handles that alias one backend.
     ///
     /// The role names the tier in [`Error::PartialDeletion`]: `durable`, `cache`,
     /// or `storage` when a single handle fills both slots.
-    fn distinct_storage_tiers(&self) -> Vec<(&'static str, &Arc<dyn crate::StorageBackend>)> {
+    pub(super) fn distinct_storage_tiers(
+        &self,
+    ) -> Vec<(&'static str, &Arc<dyn crate::StorageBackend>)> {
         match (self.turso_storage.as_ref(), self.cache_storage.as_ref()) {
             (Some(durable), Some(cache)) if Arc::ptr_eq(durable, cache) => {
                 vec![("storage", durable)]

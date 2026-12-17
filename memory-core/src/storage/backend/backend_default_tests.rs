@@ -260,6 +260,10 @@ async fn storage_backend_defaults_gate_optional_operations() {
         backend.get_episode_pattern_relationships(id).await,
     );
     assert_capability_unavailable(
+        "remove_episode_pattern_relationship",
+        backend.remove_episode_pattern_relationship(id).await,
+    );
+    assert_capability_unavailable(
         "get_weighted_neighbors",
         backend.get_weighted_neighbors(id).await,
     );

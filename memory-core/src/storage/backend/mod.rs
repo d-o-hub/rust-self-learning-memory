@@ -28,20 +28,10 @@ use crate::{Episode, Error, Heuristic, Pattern, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-/// Unified storage backend trait
+/// Async storage interface for Turso and blocking backends such as redb.
 ///
-/// Provides a common interface for different storage implementations.
-/// All operations are async to support both async (Turso) and sync (redb via `spawn_blocking`).
-///
-/// Operations that are not universally available are optional methods whose
-/// default returns [`Error::CapabilityUnavailable`] rather than a fabricated
-/// success. [`StorageBackendCapabilities`] advertises which of them a backend
-/// truly persists.
-///
-/// Implementing this trait therefore also requires
-/// [`StorageBackendCapabilities`]: the predicates default to `false`, so an
-/// implementor adds `impl StorageBackendCapabilities for T {}` and overrides
-/// `true` only for the domains it really persists.
+/// Implement [`StorageBackendCapabilities`] for each backend. Predicates default
+/// to `false`. Override them only for domains the backend persists.
 #[async_trait]
 pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// Store an episode.
@@ -144,15 +134,10 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
 
     /// Read every stored episode in one pass, ordered by `(modified_at, episode_id)`.
     ///
-    /// The complete-read capability for a caller that copies the whole store:
-    /// paging [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged)
-    /// returns the same rows but re-decodes the entire table per page, so
-    /// exporting `n` rows in pages of `limit` costs `n * (n / limit + 1)`
-    /// decodes (issue #1386). Incremental sync keeps the paged query and its
-    /// own semantics; this is a separate operation, so no signature changes. The
-    /// default returns [`Error::CapabilityUnavailable`], the instruction to page
-    /// instead. An undecodable row is an error, never a skipped row: an archive
-    /// missing an episode is worse than no archive.
+    /// Full backups avoid decoding the table once per page (#1386). Fail on
+    /// unreadable rows. On [`Error::CapabilityUnavailable`], callers fall back
+    /// to [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged),
+    /// which incremental sync continues to use.
     async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
         Err(Error::capability_unavailable("scan_all_episodes"))
     }
@@ -339,6 +324,15 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         let _ = episode_id;
         Err(Error::capability_unavailable(
             "get_episode_pattern_relationships",
+        ))
+    }
+
+    /// Remove an episode↔pattern link by ID. An absent link is a successful retry.
+    /// See [`StorageBackendCapabilities::supports_relationship_persistence`].
+    async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        let _ = relationship_id;
+        Err(Error::capability_unavailable(
+            "remove_episode_pattern_relationship",
         ))
     }
 

@@ -8,10 +8,10 @@
     "memory-core/src/storage/backend/pattern_scan.rs"
   ],
   "summary": {
-    "methods_total": 58,
+    "methods_total": 59,
     "required": 14,
-    "defaulted": 44,
-    "capability_gated": 26,
+    "defaulted": 45,
+    "capability_gated": 27,
     "value_returning_with_typed_fallback": 3,
     "genuinely_safe_default": 3,
     "fail_closed": 4,
@@ -350,6 +350,16 @@
     },
     {
       "name": "relationship_exists",
+      "signature": "defaulted",
+      "classification": "capability-gated",
+      "capability": "supports_relationship_persistence",
+      "gate_kind": "error",
+      "default_body": "capability-unavailable",
+      "justification": "The default body raises Error::CapabilityUnavailable; only backends advertising supports_relationship_persistence may use it durably.",
+      "pending": null
+    },
+    {
+      "name": "remove_episode_pattern_relationship",
       "signature": "defaulted",
       "classification": "capability-gated",
       "capability": "supports_relationship_persistence",

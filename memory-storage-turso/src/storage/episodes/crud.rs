@@ -223,7 +223,9 @@ impl TursoStorage {
         .await
     }
 
-    /// Delete an episode by ID
+    /// Delete an episode by ID, with its revision, dependents and embeddings.
+    ///
+    /// One transaction (issue #1382); a rollback keeps them together for a retry.
     pub async fn delete_episode(&self, id: Uuid) -> Result<()> {
         debug!("Deleting episode: {}", id);
         self.with_connection_with_id(async |conn, conn_id| {
@@ -247,6 +249,15 @@ impl TursoStorage {
             if let Err(e) =
                 crate::storage::episodes::revision::forget_episode_revision(conn, &id.to_string())
                     .await
+            {
+                rollback(conn).await;
+                return Err(e);
+            }
+
+            // Relationship, pattern-link, summary and tag rows: the cascades the
+            // schema declares never run, so they are removed here or they leak.
+            if let Err(e) =
+                crate::storage::episodes::cascade::delete_episode_dependents(conn, &id).await
             {
                 rollback(conn).await;
                 return Err(e);

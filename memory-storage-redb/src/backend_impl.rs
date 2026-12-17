@@ -158,6 +158,11 @@ impl StorageBackend for RedbStorage {
         self.get_episode_pattern_relationships(episode_id).await
     }
 
+    async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
+        self.remove_episode_pattern_relationship(relationship_id)
+            .await
+    }
+
     async fn get_weighted_neighbors(&self, episode_id: Uuid) -> Result<Vec<(Uuid, f32, bool)>> {
         self.get_weighted_neighbors(episode_id).await
     }

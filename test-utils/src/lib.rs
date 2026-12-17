@@ -30,7 +30,7 @@
 //!
 //! Provides:
 //! - Test data generators
-//! - Mock storage backends  
+//! - Mock storage backends
 //! - Test fixtures
 //! - Helper functions
 
@@ -302,6 +302,9 @@ pub fn assert_episode_parity(a: &Episode, b: &Episode) {
 // Re-export multi-dimension test utilities
 #[cfg(feature = "turso")]
 pub mod multi_dimension;
+
+// One episode-deletion fixture shared by the redb and Turso cascade tests (#1382)
+pub mod episode_deletion_fixture;
 
 #[cfg(test)]
 mod tests {

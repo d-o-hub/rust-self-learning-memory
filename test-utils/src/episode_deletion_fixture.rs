@@ -144,7 +144,7 @@ pub async fn check_pattern_link_removal(storage: &dyn StorageBackend) -> Result<
 
     let remaining = storage.get_episode_pattern_relationships(seeded.a).await?;
     let survivors = storage.get_episode_pattern_relationships(seeded.b).await?;
-    assert!(remaining.is_empty());
+    assert_eq!(remaining.len(), 0, "the removed link must not come back");
     assert_eq!(survivors.len(), 1);
     assert!(storage.get_episode(seeded.a).await?.is_some());
     assert!(storage.get_pattern(seeded.pattern_id).await?.is_some());

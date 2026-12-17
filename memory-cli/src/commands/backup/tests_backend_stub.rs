@@ -48,6 +48,8 @@ pub(super) enum Scan {
     Supported { records: usize },
     /// A broken read that hands back one episode id twice.
     RepeatsAnId,
+    /// A read that fails for a reason other than a missing capability.
+    Fails,
 }
 
 pub(super) struct Stub {
@@ -166,6 +168,7 @@ impl StorageBackend for Stub {
                 let repeated = episode();
                 Ok(vec![repeated.clone(), repeated])
             }
+            Scan::Fails => Err(Error::Storage("stub scan failed".to_string())),
         }
     }
 

@@ -57,10 +57,10 @@ impl RedbStorage {
 
             {
                 // Clear each table by removing all entries
-                Self::clear_table_entries(&write_txn, EPISODES_TABLE, "episodes")?;
+                Self::clear_table(&write_txn, EPISODES_TABLE, "episodes")?;
                 {
-                    // `episode_revisions` is `(&str, i64)`, so it needs its own
-                    // clearing pass rather than `clear_table_entries`.
+                    // `episode_revisions` is keyed differently, so it needs its own
+                    // clearing pass rather than `clear_table`.
                     let mut revisions =
                         write_txn.open_table(EPISODE_REVISIONS_TABLE).map_err(|e| {
                             Error::Storage(format!("Failed to open episode_revisions table: {}", e))
@@ -78,33 +78,33 @@ impl RedbStorage {
                         })?;
                     }
                 }
-                Self::clear_table_entries(&write_txn, PATTERNS_TABLE, "patterns")?;
-                Self::clear_table_entries(&write_txn, HEURISTICS_TABLE, "heuristics")?;
-                Self::clear_table_entries(&write_txn, EMBEDDINGS_TABLE, "embeddings")?;
-                Self::clear_table_entries(&write_txn, METADATA_TABLE, "metadata")?;
-                Self::clear_table_entries(&write_txn, SUMMARIES_TABLE, "summaries")?;
-                Self::clear_table_entries(&write_txn, RELATIONSHIPS_TABLE, "relationships")?;
-                Self::clear_table_entries(
+                Self::clear_table(&write_txn, PATTERNS_TABLE, "patterns")?;
+                Self::clear_table(&write_txn, HEURISTICS_TABLE, "heuristics")?;
+                Self::clear_table(&write_txn, EMBEDDINGS_TABLE, "embeddings")?;
+                Self::clear_table(&write_txn, METADATA_TABLE, "metadata")?;
+                Self::clear_table(&write_txn, SUMMARIES_TABLE, "summaries")?;
+                Self::clear_table(&write_txn, RELATIONSHIPS_TABLE, "relationships")?;
+                Self::clear_table(
                     &write_txn,
                     EPISODE_PATTERN_RELATIONSHIPS_TABLE,
                     "episode_pattern_relationships",
                 )?;
-                Self::clear_table_entries(
+                Self::clear_table(
                     &write_txn,
                     RECOMMENDATION_SESSIONS_TABLE,
                     "recommendation_sessions",
                 )?;
-                Self::clear_table_entries(
+                Self::clear_table(
                     &write_txn,
                     RECOMMENDATION_FEEDBACK_TABLE,
                     "recommendation_feedback",
                 )?;
-                Self::clear_table_entries_str(
+                Self::clear_table(
                     &write_txn,
                     RECOMMENDATION_EPISODE_INDEX_TABLE,
                     "recommendation_episode_index",
                 )?;
-                Self::clear_table_entries(&write_txn, PROCEDURAL_TABLE, "procedural")?;
+                Self::clear_table(&write_txn, PROCEDURAL_TABLE, "procedural")?;
             }
 
             write_txn
@@ -159,36 +159,19 @@ impl RedbStorage {
             .collect::<Result<Vec<String>>>()
     }
 
-    /// Helper to clear all entries from a table with string key and byte value
-    fn clear_table_entries(
+    /// Remove every entry of `table_def`, collecting the keys fallibly first.
+    ///
+    /// One function covers the byte-, string- and revision-valued tables: the
+    /// value type only decides how redb stores the row, and the clearing rule is
+    /// identical for all of them (issue #1391).
+    fn clear_table<V>(
         write_txn: &redb::WriteTransaction,
-        table_def: redb::TableDefinition<&str, &[u8]>,
+        table_def: redb::TableDefinition<&str, V>,
         table_name: &str,
-    ) -> Result<()> {
-        let mut table = write_txn
-            .open_table(table_def)
-            .map_err(|e| Error::Storage(format!("Failed to open {} table: {}", table_name, e)))?;
-        let keys = Self::collect_keys(
-            table_name,
-            table
-                .iter()
-                .map_err(|e| Error::Storage(format!("Failed to iterate {}: {}", table_name, e)))?,
-            |(key, _value)| key.value().to_string(),
-        )?;
-        for key in keys {
-            table.remove(key.as_str()).map_err(|e| {
-                Error::Storage(format!("Failed to remove {} key: {}", table_name, e))
-            })?;
-        }
-        Ok(())
-    }
-
-    /// Helper to clear all entries from a table with string key and string value
-    fn clear_table_entries_str(
-        write_txn: &redb::WriteTransaction,
-        table_def: redb::TableDefinition<&str, &str>,
-        table_name: &str,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        V: redb::Value + 'static,
+    {
         let mut table = write_txn
             .open_table(table_def)
             .map_err(|e| Error::Storage(format!("Failed to open {} table: {}", table_name, e)))?;

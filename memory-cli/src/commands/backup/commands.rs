@@ -23,6 +23,21 @@ fn is_directory_target(path: &Path) -> bool {
     path.is_dir() || path.extension().is_none()
 }
 
+/// A staging sibling no other invocation of this command can claim.
+///
+/// The archive is written here first and then renamed onto its final name, so a
+/// reader never observes a partly written archive. Deriving the name from this
+/// invocation's backup id keeps two concurrent exports of the same explicit path
+/// from overwriting each other's bytes: each one publishes only what it staged,
+/// and the last rename wins with a complete archive rather than a mixture.
+pub(super) fn staging_sibling(path: &Path, backup_id: Uuid) -> PathBuf {
+    let name = path.file_name().map_or_else(
+        || "archive".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    path.with_file_name(format!(".{name}.{backup_id}.tmp"))
+}
+
 pub(super) async fn plan_create(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
@@ -53,6 +68,8 @@ pub(super) async fn plan_create(
     let content = tokio::task::spawn_blocking(move || archive.encode(backup_format, compress))
         .await
         .context("archive encoder panicked")??;
+    // Shared with the writer below, which runs on a blocking thread.
+    let content = std::sync::Arc::new(content);
 
     let backup_path = if is_directory_target(&path) {
         path.join(resolve::file_name(&backup_id, backup_format, compress))
@@ -67,16 +84,34 @@ pub(super) async fn plan_create(
                 fs::create_dir_all(parent).await?;
             }
         }
-        // Publish atomically: a failed export leaves an existing archive intact.
-        let staged = backup_path.with_extension(format!(
-            "{}.tmp",
-            backup_path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .unwrap_or("archive")
-        ));
-        fs::write(&staged, &content).await?;
-        fs::rename(&staged, &backup_path).await?;
+        // Publish atomically: stage the bytes in a sibling this invocation owns,
+        // close the writer, then rename. A failed export removes its own staging
+        // file and leaves an existing archive intact.
+        let staged = staging_sibling(&backup_path, backup_id);
+        let bytes = std::sync::Arc::clone(&content);
+        let destination = staged.clone();
+        let written = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            use std::io::Write as _;
+
+            let mut file = std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .open(&destination)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            Ok(())
+        })
+        .await
+        .context("archive writer panicked")?;
+        if let Err(error) = written {
+            let _ = fs::remove_file(&staged).await;
+            return Err(error).with_context(|| format!("stage {}", staged.display()));
+        }
+        if let Err(error) = fs::rename(&staged, &backup_path).await {
+            let _ = fs::remove_file(&staged).await;
+            return Err(error).with_context(|| format!("publish {}", backup_path.display()));
+        }
     }
 
     let result = BackupResult {

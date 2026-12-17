@@ -11,6 +11,8 @@ mod tests_archive;
 #[cfg(test)]
 mod tests_backend;
 #[cfg(test)]
+mod tests_backend_stub;
+#[cfg(test)]
 mod tests_roundtrip;
 mod types;
 

@@ -131,3 +131,22 @@ pub async fn seed_deletion_fixture(storage: &dyn StorageBackend) -> Result<Delet
         pattern_id,
     })
 }
+
+/// Exercise the trait method directly, before a parent delete can cascade.
+pub async fn check_pattern_link_removal(storage: &dyn StorageBackend) -> Result<()> {
+    let seeded = seed_deletion_fixture(storage).await?;
+    let links = storage.get_episode_pattern_relationships(seeded.a).await?;
+    assert_eq!(links.len(), 1);
+    for link in links {
+        storage.remove_episode_pattern_relationship(link.id).await?;
+        storage.remove_episode_pattern_relationship(link.id).await?;
+    }
+
+    let remaining = storage.get_episode_pattern_relationships(seeded.a).await?;
+    let survivors = storage.get_episode_pattern_relationships(seeded.b).await?;
+    assert!(remaining.is_empty());
+    assert_eq!(survivors.len(), 1);
+    assert!(storage.get_episode(seeded.a).await?.is_some());
+    assert!(storage.get_pattern(seeded.pattern_id).await?.is_some());
+    Ok(())
+}

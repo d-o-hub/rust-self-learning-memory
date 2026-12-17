@@ -148,26 +148,40 @@ jobs:
   # This job provisions that published binary from its release checksum and asks the
   # CLI whether the contract is still true. No cargo, no sensor suite: the expensive
   # validation stays in ci.yml, and the probes here prove option/config/JSON/exit-code
-  # compatibility against the pin floor and the newest measured release.
+  # compatibility against the tracked release.
+  #
+  # Issue #1387 - no harness version is written into this file. The tracked release is
+  # resolved once, from scripts/do-harness-version.txt through the shared parser that
+  # scripts/check-do-harness-compat.sh also runs, and that resolution happens before
+  # anything is downloaded. The one-entry matrix this replaces accepted a value matching
+  # either `pin` or `validated_through`, so a partial edit raising only one of the two
+  # left the job green at the old pin while nothing exercised the newly claimed version;
+  # the parser requires the two fields to name the same release. A synchronized bump is
+  # now a one-file change with no YAML edit.
   harness-compat:
-    name: Harness CLI contract (${{ matrix.version }})
+    name: Harness CLI contract
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # Matrix values reach the shell only through the environment, never interpolated
-      # into a command line.
-      DH_VERSION: ${{ matrix.version }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Keep in step with scripts/do-harness-version.txt; the step below fails loudly
-        # rather than silently testing nothing when the two drift apart. One entry: this
-        # repository uses only the newest upstream release, never an older one.
-        version: ['0.11.0']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve the tracked do-harness version
+        # Cheap and local: the parser refuses a missing file, a missing or duplicated
+        # key, an empty or malformed value and any disagreement between `pin` and
+        # `validated_through`, naming the offending line. Because it runs first and
+        # reads only tracked bytes, an unusable reference fails the job before the
+        # download step below can provision a binary.
+        run: |
+          set -euo pipefail
+          if ! version=$(bash scripts/lib/do-harness-pin.sh); then
+            echo "::error::scripts/do-harness-version.txt was refused by scripts/lib/do-harness-pin.sh (diagnostic above, naming the line); nothing was downloaded."
+            exit 1
+          fi
+          echo "Tracked do-harness release: $version"
+          echo "DH_VERSION=$version" >>"$GITHUB_ENV"
 
       - name: Install jq
         run: |
@@ -175,21 +189,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends jq
 
-      - name: Matrix matches the tracked version reference
-        run: |
-          set -euo pipefail
-          want="$DH_VERSION"
-          pin=$(sed -n 's/^pin *= *"\([^"]*\)".*/\1/p' scripts/do-harness-version.txt)
-          ceiling=$(sed -n 's/^validated_through *= *"\([^"]*\)".*/\1/p' scripts/do-harness-version.txt)
-          if [[ "$want" != "$pin" && "$want" != "$ceiling" ]]; then
-            echo "::error::matrix entry $want is neither the pin ($pin) nor validated_through ($ceiling) from scripts/do-harness-version.txt"
-            exit 1
-          fi
-          echo "Provisioning do-harness $want (pin=$pin, validated_through=$ceiling)"
-
       - name: Download and checksum-verify the published binary
+        # The version reaches the shell from a tracked file, never from an expression,
+        # so there is no interpolation surface here and no value to keep in sync by hand.
         run: |
           set -euo pipefail
+          : "${DH_VERSION:?the resolve step did not export DH_VERSION, so no version was provisioned}"
           v="$DH_VERSION"
           asset="do-harness-v${v}-x86_64-unknown-linux-musl.tar.gz"
           work="$RUNNER_TEMP/do-harness"
@@ -252,3 +257,21 @@ jobs:
           set -euo pipefail
           chmod +x scripts/test-do-harness-compat.sh
           ./scripts/test-do-harness-compat.sh
+
+      - name: Job summary
+        if: always()
+        run: |
+          set -uo pipefail
+          version="${DH_VERSION:-unresolved (scripts/do-harness-version.txt was refused)}"
+          {
+            echo "### Harness CLI contract"
+            echo ""
+            echo "| Field | Value |"
+            echo "|-------|-------|"
+            echo "| Tracked release | \`v${version}\` |"
+            echo "| Source | \`scripts/do-harness-version.txt\` via \`scripts/lib/do-harness-pin.sh\` (\`pin\` == \`validated_through\`) |"
+            echo "| Binary | \`${DO_HARNESS_BIN:-not provisioned}\` |"
+            echo "| Binary sha256 | \`${DH_BINARY_SHA256:-none}\` |"
+            echo ""
+            echo "The version above is resolved from the tracked file at run time; this workflow holds no copy of it."
+          } >>"$GITHUB_STEP_SUMMARY"

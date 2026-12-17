@@ -262,6 +262,12 @@ impl StorageBackend for RedbStorage {
             .await
     }
 
+    /// The whole cache read under one snapshot: a backup copies the whole
+    /// store, so paging it would re-decode every row once per page (#1386).
+    async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
+        RedbStorage::scan_all_episodes(self).await
+    }
+
     async fn load_sync_watermark(
         &self,
         destination: &do_memory_core::SyncDestination,

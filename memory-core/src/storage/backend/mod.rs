@@ -28,20 +28,10 @@ use crate::{Episode, Error, Heuristic, Pattern, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-/// Unified storage backend trait
+/// Async storage interface for Turso and blocking backends such as redb.
 ///
-/// Provides a common interface for different storage implementations.
-/// All operations are async to support both async (Turso) and sync (redb via `spawn_blocking`).
-///
-/// Operations that are not universally available are optional methods whose
-/// default returns [`Error::CapabilityUnavailable`] rather than a fabricated
-/// success. [`StorageBackendCapabilities`] advertises which of them a backend
-/// truly persists.
-///
-/// Implementing this trait therefore also requires
-/// [`StorageBackendCapabilities`]: the predicates default to `false`, so an
-/// implementor adds `impl StorageBackendCapabilities for T {}` and overrides
-/// `true` only for the domains it really persists.
+/// Implement [`StorageBackendCapabilities`] for each backend. Predicates default
+/// to `false`. Override them only for domains the backend persists.
 #[async_trait]
 pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// Store an episode.
@@ -81,20 +71,19 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
     /// Backends that persist patterns should override this so that
     /// `pattern list` / `pattern search` work across process boundaries.
     ///
-    /// The list is tolerant by design: a backend that stores rows as opaque
-    /// bytes skips one it cannot decode (#831). A caller that must not lose a
-    /// row uses [`scan_all_patterns`](Self::scan_all_patterns) instead.
+    /// Tolerant by design: a backend that stores rows as opaque bytes skips one
+    /// it cannot decode (#831); [`scan_all_patterns`](Self::scan_all_patterns)
+    /// is the strict alternative.
     async fn get_all_patterns(&self) -> Result<Vec<Pattern>> {
         Ok(Vec::new())
     }
 
     /// Every stored pattern, plus any row the backend refused to decode.
     ///
-    /// [`get_all_patterns`](Self::get_all_patterns) tolerates an unreadable row
-    /// so interactive listing keeps working; the backup export cannot, because
-    /// the omitted pattern would leave the archive silently incomplete. The
-    /// default answers from the tolerant list and reports nothing refused, which
-    /// is the truth for backends whose reads either decode or fail.
+    /// The tolerant list cannot serve a caller that publishes a copy of the
+    /// store: an omitted row makes the copy silently incomplete. The default
+    /// answers from [`get_all_patterns`](Self::get_all_patterns) and refuses
+    /// nothing, which is the truth for a backend whose reads decode or fail.
     async fn scan_all_patterns(&self) -> Result<PatternScan> {
         Ok(PatternScan {
             patterns: self.get_all_patterns().await?,
@@ -141,6 +130,16 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         Err(Error::capability_unavailable(
             "query_episodes_modified_since_paged",
         ))
+    }
+
+    /// Read every stored episode in one pass, ordered by `(modified_at, episode_id)`.
+    ///
+    /// Full backups avoid decoding the table once per page (#1386). Fail on
+    /// unreadable rows. On [`Error::CapabilityUnavailable`], callers fall back
+    /// to [`query_episodes_modified_since_paged`](Self::query_episodes_modified_since_paged),
+    /// which incremental sync continues to use.
+    async fn scan_all_episodes(&self) -> Result<Vec<Episode>> {
+        Err(Error::capability_unavailable("scan_all_episodes"))
     }
 
     /// Load the durably persisted incremental-sync watermark of `destination`,
@@ -328,12 +327,8 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
-    /// Remove one episode↔pattern relationship by its ID.
-    ///
-    /// Pairs with [`store_episode_pattern_relationship`](Self::store_episode_pattern_relationship);
-    /// removing an absent row is not an error, so a retried cleanup finishes.
-    /// Optional: see [`StorageBackendCapabilities::supports_relationship_persistence`];
-    /// the default returns [`Error::CapabilityUnavailable`].
+    /// Remove an episode↔pattern link by ID. An absent link is a successful retry.
+    /// See [`StorageBackendCapabilities::supports_relationship_persistence`].
     async fn remove_episode_pattern_relationship(&self, relationship_id: Uuid) -> Result<()> {
         let _ = relationship_id;
         Err(Error::capability_unavailable(

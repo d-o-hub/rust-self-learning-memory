@@ -255,6 +255,9 @@ inputs = [
   "AGENTS.md",
   ".agents/skills/harness/SKILL.md",
   "scripts/check-do-harness-compat.sh",
+  # The tracked pin's only reader, shared with the `harness-compat` CI job: the probe
+  # runs it, so a change to the parser can change this sensor's verdict (issue #1387).
+  "scripts/lib/do-harness-pin.sh",
   ".cargo/config.toml",
 ]
 
@@ -320,6 +323,7 @@ inputs = [
   "scripts/code-quality.sh",
   "scripts/do-harness-version.txt",
   "scripts/lesson-distillation-baseline.txt",
+  "scripts/lib/do-harness-pin.sh",
   "scripts/lib/release-version.sh",
   "scripts/lint-suppressions-baseline.txt",
   "scripts/merge-pr.sh",

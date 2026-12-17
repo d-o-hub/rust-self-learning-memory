@@ -217,3 +217,12 @@ async fn deleting_the_same_episode_twice_is_a_no_op() {
         "the shared pattern survives the retry"
     );
 }
+
+#[tokio::test]
+async fn removing_one_pattern_link_is_idempotent() {
+    let dir = TempDir::new().expect("temp dir");
+    let storage = open(&dir).await;
+    fixture::check_pattern_link_removal(&storage)
+        .await
+        .expect("remove pattern link twice");
+}

@@ -260,6 +260,10 @@ async fn storage_backend_defaults_gate_optional_operations() {
         backend.get_episode_pattern_relationships(id).await,
     );
     assert_capability_unavailable(
+        "remove_episode_pattern_relationship",
+        backend.remove_episode_pattern_relationship(id).await,
+    );
+    assert_capability_unavailable(
         "get_weighted_neighbors",
         backend.get_weighted_neighbors(id).await,
     );
@@ -344,4 +348,13 @@ async fn storage_backend_default_delete_pattern_fails_closed() {
         "delete_pattern",
         backend.delete_pattern(Uuid::new_v4()).await,
     );
+}
+
+/// The single-pass store scan is optional: a backend that does not override it
+/// says so, and the backup exporter falls back to paging (issue #1386). An
+/// empty `Ok(..)` here would silently publish an empty archive.
+#[tokio::test]
+async fn storage_backend_default_scan_all_episodes_fails_closed() {
+    let backend = StubBackend;
+    assert_capability_unavailable("scan_all_episodes", backend.scan_all_episodes().await);
 }

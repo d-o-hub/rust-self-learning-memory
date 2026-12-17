@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
   prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
   together.
+- A full backup of a redb store now reads every episode once instead of paging the store
+  (issue #1386). `StorageBackend::scan_all_episodes` is a new optional capability whose default
+  reports `CapabilityUnavailable` so callers page instead; `RedbStorage` implements it as one
+  read transaction over `episodes` and `episode_revisions` with one decode per row, sorted once
+  by `(modified_at, episode_id)`, and `do-memory-cli backup create` prefers it while keeping the
+  keyset-paged loop for every backend without it. Instrumented decode counts: 1,005 rows cost
+  1,005 decodes (3,015 through the paged loop) and 10,000 rows cost 10,000 (110,000 through the
+  paged loop), which is the `rows * pages` cost the issue measured at ~10.1M decodes for a
+  100k-episode store. An export whose read repeats an episode id is refused before publication.
 
 ### Fixed
 - Deleting an episode now reclaims every reference to it, through one cleanup path shared by
@@ -37,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `delete_episode` transaction, so the outcome no longer depends on the cascades the schema
   declares (measured: `PRAGMA foreign_keys` is 1 there because `libsql-ffi` compiles SQLite with
   `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`, and embeddings declare no foreign key at all).
+- The tracked harness contract is read by one parser, so a partial bump can no longer pass.
+  `pin` and `validated_through` in `scripts/do-harness-version.txt` must name the same
+  release, and `scripts/lib/do-harness-pin.sh` — run by both `scripts/check-do-harness-compat.sh`
+  and the `harness-compat` job — refuses a missing file, a missing or duplicated key, an empty
+  or malformed value, and any disagreement between the two fields, naming the offending line
+  before anything is downloaded (issue #1387). The job's one-entry matrix is gone: it accepted
+  a value matching either field, so raising `validated_through` alone left the previous pin
+  green while nothing exercised the newly claimed version. A synchronized bump is now one file
+  and no YAML edit.
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern
   the backend cannot decode, instead of publishing an archive that silently omits it
   (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it
@@ -44,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreadable row so interactive listing still answers (#831). redb implements the strict scan;
   Turso needs no change because its read either decodes or fails. A refused export leaves an
   existing archive untouched.
+- Concurrent `backup create` runs that target the same explicit path no longer overwrite each
+  other's staging file (issue #1384). Each invocation stages into a sibling named after its own
+  backup id, closes the writer, then renames, so the last published archive is one complete
+  export rather than a replay of another run's bytes and a failed export removes only its own
+  staging file (measured: the shared `backup.json.tmp` made one of two concurrent exports fail
+  with `No such file or directory` on publish)
 - An episode read that fails is no longer reported as a missing episode (issue #1380).
   `SelfLearningMemory::get_episode` returns `Error::NotFound` only when every configured tier
   confirmed absence; when nothing could serve the record and a read failed, the first failing

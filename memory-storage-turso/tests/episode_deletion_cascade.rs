@@ -253,3 +253,11 @@ async fn deleting_an_episode_reclaims_every_reference() {
         );
     }
 }
+
+#[tokio::test]
+async fn removing_one_pattern_link_is_idempotent() {
+    let (storage, _dir) = local_store().await;
+    fixture::check_pattern_link_removal(&storage)
+        .await
+        .expect("remove pattern link twice");
+}

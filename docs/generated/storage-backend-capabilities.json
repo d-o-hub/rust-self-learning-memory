@@ -8,13 +8,13 @@
     "memory-core/src/storage/backend/pattern_scan.rs"
   ],
   "summary": {
-    "methods_total": 58,
+    "methods_total": 59,
     "required": 14,
-    "defaulted": 44,
+    "defaulted": 45,
     "capability_gated": 27,
     "value_returning_with_typed_fallback": 3,
     "genuinely_safe_default": 3,
-    "fail_closed": 3,
+    "fail_closed": 4,
     "capability_declaration": 8
   },
   "methods": [
@@ -386,6 +386,16 @@
       "gate_kind": null,
       "default_body": "unit",
       "justification": "No-op for backends without durable metadata; the run reports its in-memory basis through `supports_sync_watermarks()` rather than presenting itself as resumable, and the write is keyed by the `SyncDestination` so one cache cannot advance another's checkpoint.",
+      "pending": null
+    },
+    {
+      "name": "scan_all_episodes",
+      "signature": "defaulted",
+      "classification": "fail-closed",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "capability-unavailable",
+      "justification": "The default raises Error::CapabilityUnavailable with no capability predicate to name, which tells the whole-store caller to page instead; backing an export with a fabricated empty list would publish an empty archive.",
       "pending": null
     },
     {

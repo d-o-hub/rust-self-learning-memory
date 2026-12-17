@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   100k-episode store. An export whose read repeats an episode id is refused before publication.
 
 ### Fixed
+- Capacity-eviction reconciliation keeps every failure appended while it was awaiting a retry
+  (issue #1381). Each queued backend delete failure now carries a monotonically increasing
+  sequence number, and a pass removes only the rows it processed — matched by that identity — so a
+  failure appended during its backend I/O survives, including a second failure for an episode id
+  the pass has just retried. Passes are serialized by a guard held across the retries, so two
+  concurrent reconcilers cannot double-process an entry; backend I/O still runs with no queue lock
+  held, the returned pending list matches the queue at the moment the pass returns, and dropping a
+  pass mid-retry leaves every unprocessed row queued for the next one.
 - Deleting an episode now reclaims every reference to it, through one cleanup path shared by
   manual deletion and retention (issue #1382). A new core sweep removes incident relationships
   in both directions (including the in-memory graph that previously kept answering with an edge

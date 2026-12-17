@@ -59,6 +59,7 @@ mod episode_cleanup;
 mod episode_deletion;
 mod episode_read;
 mod eviction;
+mod eviction_queue;
 mod feedback_revision;
 pub mod filters;
 mod init;

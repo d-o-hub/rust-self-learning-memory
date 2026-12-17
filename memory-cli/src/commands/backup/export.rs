@@ -1,11 +1,16 @@
 //! Reading the authoritative store into an archive and writing it back.
 //!
-//! Export pages through the authoritative backend with keyset pagination, so a
-//! store larger than one query window, or older than a year, is exported
-//! completely. A backend that cannot page is only accepted when its single
-//! window returned everything the store holds; otherwise the export fails
-//! rather than publish a truncated archive.
+//! Export prefers one single-pass read of the whole store
+//! ([`StorageBackend::scan_all_episodes`]) because a backup copies every
+//! episode: paging decodes each row once per page, so a 100k-episode store paid
+//! ~10.1M decodes for one archive (issue #1386). A backend without that
+//! capability keeps the keyset-paged loop, where a store larger than one query
+//! window, or older than a year, is still exported completely. A backend that
+//! can neither scan nor page is only accepted when its single window returned
+//! everything the store holds; otherwise the export fails rather than publish a
+//! truncated archive.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
@@ -31,7 +36,59 @@ pub fn authoritative(memory: &SelfLearningMemory) -> Option<Arc<dyn StorageBacke
 }
 
 /// Every episode stored in `backend`, oldest first.
+///
+/// A backend that can read its whole store in one pass answers
+/// [`StorageBackend::scan_all_episodes`]; its rows already arrive sorted by
+/// `(modified_at, episode_id)` and are kept in that order. Everything else —
+/// Turso, and a backend that only pages — uses the keyset loop unchanged.
+///
+/// # Errors
+///
+/// Returns an error when the backend fails, when paging cannot produce a
+/// complete export, or when one episode id comes back twice: a published
+/// archive is the only copy of the store it was taken from, so a duplicate is a
+/// broken read, not something to deduplicate silently.
 pub async fn episodes(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<Episode>> {
+    let collected = match backend.scan_all_episodes().await {
+        Ok(scanned) => scanned,
+        Err(Error::CapabilityUnavailable { .. }) => paged(backend).await?,
+        Err(error) => return Err(error).context("scan episodes"),
+    };
+
+    reject_duplicate_ids(&collected)?;
+    Ok(collected)
+}
+
+/// Refuse an episode set in which one id appears more than once.
+fn reject_duplicate_ids(episodes: &[Episode]) -> anyhow::Result<()> {
+    let mut seen = HashSet::with_capacity(episodes.len());
+    let mut duplicates: Vec<Uuid> = episodes
+        .iter()
+        .map(|episode| episode.episode_id)
+        .filter(|id| !seen.insert(*id))
+        .collect();
+
+    if duplicates.is_empty() {
+        return Ok(());
+    }
+
+    duplicates.sort_unstable();
+    duplicates.dedup();
+    let listed: Vec<String> = duplicates.iter().map(Uuid::to_string).collect();
+    bail!(
+        "backend returned {} duplicate episode id(s): {}; refusing to publish an archive that \
+         cannot be verified",
+        duplicates.len(),
+        listed.join(", ")
+    )
+}
+
+/// Every episode from a backend that only answers range queries.
+///
+/// Keyset pagination over `(modified_at, episode_id)`, so episodes sharing a
+/// timestamp are neither skipped nor duplicated. A backend that cannot page is
+/// accepted only when its single window is not full.
+async fn paged(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<Episode>> {
     let since = DateTime::<Utc>::from_timestamp(0, 0).context("epoch is a valid timestamp")?;
     let mut collected: Vec<Episode> = Vec::new();
     let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;

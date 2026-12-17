@@ -16,6 +16,8 @@ mod tests_backend_stub;
 #[cfg(test)]
 mod tests_restore;
 #[cfg(test)]
+mod tests_restore_plan;
+#[cfg(test)]
 mod tests_roundtrip;
 #[cfg(test)]
 mod tests_types;

@@ -1,33 +1,103 @@
-//! Export and restore against a backend that misbehaves on purpose.
+//! Export and restore guards against a backend that misbehaves on purpose.
 //!
-//! The double lives in [`super::tests_backend_stub`]; this file drives it
-//! through the export and restore entry points.
+//! The double itself, and the helpers that build it, live in
+//! [`super::tests_backend_stub`]; these tests assert what each guard does with
+//! the answers it gives.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use do_memory_core::{Heuristic, MAX_QUERY_LIMIT, StorageBackend};
+use do_memory_core::{Error, Heuristic, MAX_QUERY_LIMIT, StorageBackend};
 use uuid::Uuid;
 
 use super::commands::{plan_create, restore_backup};
-use super::tests_backend_stub::{Behaviour, Stub, memory_with, record, scratch};
+use super::tests_backend_stub::{
+    Behaviour, Scan, Stub, episode, export, export_with, memory_with, scratch, stub, stub_with,
+};
 use super::types::BackupFormat;
 use crate::config::Config;
 use crate::output::OutputFormat;
 
-fn stub(behaviour: Behaviour) -> Arc<Stub> {
-    Arc::new(Stub::new(behaviour))
+/// A backend without the single-pass read must still export through the keyset
+/// loop, which is the fallback Turso and every older backend keeps (#1386).
+#[tokio::test]
+async fn an_export_pages_when_the_backend_cannot_scan() {
+    let stub = stub_with(Behaviour::PagesOneAtATime { records: 3 }, Scan::Unsupported);
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a backend that only pages still exports");
+
+    assert_eq!(exported.episodes_count, 3);
+    assert!(
+        stub.paged_calls.load(Ordering::SeqCst) > 0,
+        "the keyset loop must run"
+    );
 }
 
-async fn export(behaviour: Behaviour) -> anyhow::Result<super::types::BackupResult> {
-    plan_create(
-        &memory_with(stub(behaviour)),
+/// A backend with the single-pass read is exported with it, and the paged loop
+/// that decoded the store once per page must not run at all (#1386).
+#[tokio::test]
+async fn an_export_uses_one_scan_when_the_backend_supports_it() {
+    let stub = stub_with(Behaviour::Empty, Scan::Supported { records: 4 });
+    let exported = export_with(Arc::clone(&stub))
+        .await
+        .expect("a single-pass backend exports");
+
+    assert_eq!(exported.episodes_count, 4);
+    assert_eq!(
+        stub.paged_calls.load(Ordering::SeqCst),
+        0,
+        "the paged loop must not run when the backend can scan"
+    );
+}
+
+/// A scan that fails is an error, not an absent capability: paging instead
+/// would hide a broken read behind the fallback.
+#[tokio::test]
+async fn an_export_reports_a_failed_scan() {
+    let dir = scratch();
+    let archive = dir.join("failed-scan.json");
+    let stub = stub_with(Behaviour::Empty, Scan::Fails);
+
+    let error = plan_create(
+        &memory_with(stub),
         &Config::default(),
-        scratch("backup-archive-stub"),
+        archive.clone(),
         BackupFormat::Json,
         false,
-        true,
+        false,
     )
     .await
+    .expect_err("a failed scan must not be reported as a backup");
+
+    assert!(
+        format!("{error:#}").contains("scan episodes"),
+        "the failed read is named: {error:#}"
+    );
+    assert!(!archive.exists(), "a refused export writes no archive");
+}
+
+/// A scan that returns one id twice would ship an archive that cannot be
+/// verified, so the export refuses it and writes nothing.
+#[tokio::test]
+async fn an_export_refuses_a_scan_that_repeats_an_episode_id() {
+    let dir = scratch();
+    let archive = dir.join("duplicates.json");
+    let stub = stub_with(Behaviour::Empty, Scan::RepeatsAnId);
+
+    let error = plan_create(
+        &memory_with(stub),
+        &Config::default(),
+        archive.clone(),
+        BackupFormat::Json,
+        false,
+        false,
+    )
+    .await
+    .expect_err("a duplicate episode id must not be published");
+
+    assert!(error.to_string().contains("duplicate"), "{error}");
+    assert!(!archive.exists(), "a refused export must write no archive");
 }
 
 #[tokio::test]
@@ -83,12 +153,12 @@ async fn an_export_reports_a_paged_query_failure() {
 
 #[tokio::test]
 async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
-    let dir = scratch("backup-archive-stub");
-    let stub = Arc::new(Stub::new(Behaviour::Empty).refusing_writes());
+    let dir = scratch();
+    let stub = Arc::new(Stub::new(Behaviour::Empty, Scan::Unsupported).refusing_writes());
     let memory = memory_with(stub);
 
     let archive = dir.join("failing.json");
-    let record = record();
+    let record = episode();
     let mut archive_body = super::archive::Archive::new(
         Uuid::new_v4(),
         BackupFormat::Json,
@@ -128,7 +198,7 @@ async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
 #[tokio::test]
 async fn the_double_answers_every_implemented_method() {
     let stub = stub(Behaviour::Empty);
-    let record = record();
+    let record = episode();
     let pattern = super::tests_archive::pattern(vec![]);
 
     stub.store_episode(&record).await.expect("store episode");
@@ -168,6 +238,13 @@ async fn the_double_answers_every_implemented_method() {
             .len(),
         0
     );
+    assert!(
+        matches!(
+            stub.scan_all_episodes().await,
+            Err(Error::CapabilityUnavailable { operation }) if operation == "scan_all_episodes"
+        ),
+        "the double reports the single-pass read as unsupported"
+    );
     stub.store_embedding("id", vec![0.0])
         .await
         .expect("store embedding");
@@ -202,7 +279,7 @@ async fn an_export_and_a_preview_both_refuse_a_pattern_the_backend_cannot_decode
         let error = plan_create(
             &memory_with(stub(Behaviour::UnreadablePattern)),
             &Config::default(),
-            scratch("backup-archive-stub").join("backup.json"),
+            scratch().join("backup.json"),
             BackupFormat::Json,
             false,
             dry_run,
@@ -223,7 +300,7 @@ async fn an_export_and_a_preview_both_refuse_a_pattern_the_backend_cannot_decode
 
 #[tokio::test]
 async fn a_refused_pattern_leaves_an_earlier_archive_untouched() {
-    let dir = scratch("backup-archive-stub");
+    let dir = scratch();
     let archive = dir.join("backup.json");
     std::fs::write(&archive, "precious").expect("write existing archive");
 

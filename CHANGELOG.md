@@ -46,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `delete_episode` transaction, so the outcome no longer depends on the cascades the schema
   declares (measured: `PRAGMA foreign_keys` is 1 there because `libsql-ffi` compiles SQLite with
   `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`, and embeddings declare no foreign key at all).
+- `backup restore` now plans episodes **and** patterns against the destination before it writes
+  anything (issue #1379). One preflight pass resolves every archive record through the backends'
+  read-only `get_episode`/`get_pattern`: a missing record is planned, an existing one is a conflict
+  kept unless `--force` (both types were previously overwritten by ID, patterns always), and a
+  failed lookup aborts the restore with a non-zero exit and zero writes instead of authorizing one
+  from an undecided `is_ok()`. `RestoreResult` reports planned and skipped counts for each type, the
+  preview and the run share the one plan, and a preview no longer triggers `reconcile_episode`'s
+  cache backfill on a durable hit. An aliased backend handle (the same `Arc` in both slots) is
+  written through once per planned record.
 - The tracked harness contract is read by one parser, so a partial bump can no longer pass.
   `pin` and `validated_through` in `scripts/do-harness-version.txt` must name the same
   release, and `scripts/lib/do-harness-pin.sh` — run by both `scripts/check-do-harness-compat.sh`

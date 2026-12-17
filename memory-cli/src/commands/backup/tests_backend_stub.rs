@@ -1,18 +1,23 @@
-//! Export and restore against a backend that misbehaves on purpose.
+//! The backend double the backup tests drive on purpose.
 //!
-//! The guards in `export.rs` exist for backends this workspace does not ship:
-//! one that cannot page, one that repeats a page, one that pages forever, and
-//! one whose writes fail. Testing them with a real store is impossible, so this
-//! double answers exactly as much of [`StorageBackend`] as those paths touch.
+//! The guards in `export.rs` and `restore.rs` exist for backends this workspace
+//! does not ship: one that cannot page, one that repeats a page, one that pages
+//! forever, one that cannot read its whole store in one pass (or reads it
+//! wrongly), one whose writes fail, one whose reads fail for a single record,
+//! and one that already holds a record the archive offers. Testing them with a
+//! real store is impossible, so this double answers exactly as much of
+//! [`StorageBackend`] as those paths touch — and counts every read and write, so
+//! a test can assert that an export scanned once and that a preview wrote
+//! nothing.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use do_memory_core::{
-    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, PatternScan,
-    RejectedPattern, SelfLearningMemory, StorageBackend, StorageBackendCapabilities, TaskContext,
-    TaskType,
+    Episode, Error, Heuristic, MAX_QUERY_LIMIT, MemoryConfig, Pattern, PatternEffectiveness,
+    PatternScan, RejectedPattern, SelfLearningMemory, StorageBackend, StorageBackendCapabilities,
+    TaskContext, TaskType,
 };
 use uuid::Uuid;
 
@@ -52,13 +57,72 @@ pub(super) enum Scan {
     Fails,
 }
 
+/// A backend that answers a scripted contract and counts what it was asked.
 pub(super) struct Stub {
     pub(super) behaviour: Behaviour,
     pub(super) scan: Scan,
+    /// Episode IDs `get_episode` answers with a record.
+    pub(super) holds_episodes: Vec<Uuid>,
+    /// Pattern IDs `get_pattern` answers with a record.
+    pub(super) holds_patterns: Vec<Uuid>,
+    /// Record whose read fails instead of answering: the undecided read.
+    pub(super) unreadable_episode: Option<Uuid>,
+    /// Pattern whose read fails instead of answering: the undecided read.
+    pub(super) unreadable_pattern: Option<Uuid>,
+    pub(super) episode_reads: AtomicUsize,
+    pub(super) pattern_reads: AtomicUsize,
     pub(super) episode_writes: AtomicUsize,
     pub(super) pattern_writes: AtomicUsize,
     pub(super) paged_calls: AtomicUsize,
     pub(super) fail_writes: bool,
+}
+
+impl Stub {
+    pub(super) fn new(behaviour: Behaviour, scan: Scan) -> Self {
+        Self {
+            behaviour,
+            scan,
+            holds_episodes: Vec::new(),
+            holds_patterns: Vec::new(),
+            unreadable_episode: None,
+            unreadable_pattern: None,
+            episode_reads: AtomicUsize::new(0),
+            pattern_reads: AtomicUsize::new(0),
+            episode_writes: AtomicUsize::new(0),
+            pattern_writes: AtomicUsize::new(0),
+            paged_calls: AtomicUsize::new(0),
+            fail_writes: false,
+        }
+    }
+
+    /// Hold these records, so a restore sees them as conflicts.
+    #[must_use]
+    pub(super) fn holding(mut self, episodes: Vec<Uuid>, patterns: Vec<Uuid>) -> Self {
+        self.holds_episodes = episodes;
+        self.holds_patterns = patterns;
+        self
+    }
+
+    /// Refuse the episode read, as an outage would.
+    #[must_use]
+    pub(super) fn unable_to_read_episode(mut self, id: Uuid) -> Self {
+        self.unreadable_episode = Some(id);
+        self
+    }
+
+    /// Refuse the pattern read, as an outage would.
+    #[must_use]
+    pub(super) fn unable_to_read_pattern(mut self, id: Uuid) -> Self {
+        self.unreadable_pattern = Some(id);
+        self
+    }
+
+    /// Refuse every write.
+    #[must_use]
+    pub(super) fn refusing_writes(mut self) -> Self {
+        self.fail_writes = true;
+        self
+    }
 }
 
 #[async_trait]
@@ -79,15 +143,23 @@ impl StorageBackend for Stub {
         Ok(())
     }
 
-    async fn get_episode(&self, _id: Uuid) -> do_memory_core::Result<Option<Episode>> {
-        Ok(None)
+    async fn get_episode(&self, id: Uuid) -> do_memory_core::Result<Option<Episode>> {
+        self.episode_reads.fetch_add(1, Ordering::SeqCst);
+        if self.unreadable_episode == Some(id) {
+            return Err(Error::Storage(format!("stub cannot read episode {id}")));
+        }
+        Ok(self.holds_episodes.contains(&id).then(|| held_episode(id)))
     }
 
     async fn get_pattern(
         &self,
-        _id: do_memory_core::PatternId,
+        id: do_memory_core::PatternId,
     ) -> do_memory_core::Result<Option<Pattern>> {
-        Ok(None)
+        self.pattern_reads.fetch_add(1, Ordering::SeqCst);
+        if self.unreadable_pattern == Some(id) {
+            return Err(Error::Storage(format!("stub cannot read pattern {id}")));
+        }
+        Ok(self.holds_patterns.contains(&id).then(|| held_pattern(id)))
     }
 
     async fn delete_episode(&self, _id: Uuid) -> do_memory_core::Result<()> {
@@ -221,6 +293,7 @@ impl StorageBackend for Stub {
 
 impl StorageBackendCapabilities for Stub {}
 
+/// A plain episode, the record every export fixture is built from.
 pub(super) fn episode() -> Episode {
     Episode::new(
         "a task".to_string(),
@@ -229,16 +302,41 @@ pub(super) fn episode() -> Episode {
     )
 }
 
+/// The record `id` names, as a backend holding it would return it.
+pub(super) fn held_episode(id: Uuid) -> Episode {
+    let mut episode = episode();
+    episode.episode_id = id;
+    episode.task_description = format!("held episode {id}");
+    episode
+}
+
+/// The pattern `id` names, as a backend holding it would return it.
+pub(super) fn held_pattern(id: Uuid) -> Pattern {
+    Pattern::ContextPattern {
+        id,
+        context_features: Vec::new(),
+        recommended_approach: format!("held pattern {id}"),
+        evidence: Vec::new(),
+        success_rate: 0.5,
+        effectiveness: PatternEffectiveness::default(),
+    }
+}
+
+/// A memory whose durable and cache slots are the same handle.
 pub(super) fn memory_with(stub: Arc<Stub>) -> SelfLearningMemory {
-    let backend: Arc<dyn StorageBackend> = stub;
+    memory_over(Arc::clone(&stub), stub)
+}
+
+/// A memory with two distinct handles, as a Turso-plus-redb deployment has.
+pub(super) fn memory_over(durable: Arc<Stub>, cache: Arc<Stub>) -> SelfLearningMemory {
     SelfLearningMemory::with_storage(
         MemoryConfig {
             quality_threshold: 0.0,
             batch_config: None,
             ..MemoryConfig::default()
         },
-        Arc::clone(&backend),
-        backend,
+        durable,
+        cache,
     )
 }
 
@@ -247,16 +345,10 @@ pub(super) fn stub(behaviour: Behaviour) -> Arc<Stub> {
 }
 
 pub(super) fn stub_with(behaviour: Behaviour, scan: Scan) -> Arc<Stub> {
-    Arc::new(Stub {
-        behaviour,
-        scan,
-        episode_writes: AtomicUsize::new(0),
-        pattern_writes: AtomicUsize::new(0),
-        paged_calls: AtomicUsize::new(0),
-        fail_writes: false,
-    })
+    Arc::new(Stub::new(behaviour, scan))
 }
 
+/// A private scratch directory inside the build tree.
 pub(super) fn scratch() -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

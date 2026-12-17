@@ -5,7 +5,7 @@
 //! the answers it gives.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 use do_memory_core::{Error, Heuristic, MAX_QUERY_LIMIT, StorageBackend};
 use uuid::Uuid;
@@ -159,14 +159,7 @@ async fn an_export_reports_a_paged_query_failure() {
 #[tokio::test]
 async fn a_restore_reports_store_failures_and_a_nonzero_exit() {
     let dir = scratch();
-    let stub = Arc::new(Stub {
-        behaviour: Behaviour::Empty,
-        scan: Scan::Unsupported,
-        episode_writes: AtomicUsize::new(0),
-        pattern_writes: AtomicUsize::new(0),
-        paged_calls: AtomicUsize::new(0),
-        fail_writes: true,
-    });
+    let stub = Arc::new(Stub::new(Behaviour::Empty, Scan::Unsupported).refusing_writes());
     let memory = memory_with(stub);
 
     let archive = dir.join("failing.json");

@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a value matching either field, so raising `validated_through` alone left the previous pin
   green while nothing exercised the newly claimed version. A synchronized bump is now one file
   and no YAML edit.
+- An explicit redb reset now aborts when a table read fails instead of committing a half-cleared
+  transaction and reporting success (issue #1391). `clear_all_tables` collects every key through
+  one fallible helper that names the table and carries the cause, for the byte, string and
+  `episode_revisions` passes alike; an unreadable entry therefore aborts the transaction before
+  the commit, and the in-memory cache is cleared only afterwards.
 - `backup create` and its preview now fail when the authoritative store holds a learned pattern
   the backend cannot decode, instead of publishing an archive that silently omits it
   (issue #1385). `StorageBackend::scan_all_patterns` returns the rows it read *and* the rows it

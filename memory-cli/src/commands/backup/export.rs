@@ -158,47 +158,68 @@ pub async fn patterns(backend: &Arc<dyn StorageBackend>) -> anyhow::Result<Vec<P
     Ok(scan.patterns)
 }
 
+/// One backend a restore writes to, named for the report.
+pub struct Destination {
+    /// Label the restore's error messages name this backend by.
+    pub name: &'static str,
+    /// The handle itself; a restore only reads and writes through it.
+    pub backend: Arc<dyn StorageBackend>,
+}
+
+/// The attached backends, once per distinct handle.
+///
+/// A redb-only deployment attaches the same `Arc` in the durable and cache
+/// slots. Visiting it twice would double every write and count the same record
+/// twice, so an aliased handle is restored through once (#1379).
+pub fn destinations(memory: &SelfLearningMemory) -> Vec<Destination> {
+    let mut found: Vec<Destination> = Vec::new();
+    for (name, attached) in [
+        ("Turso", memory.turso_storage()),
+        ("cache", memory.cache_storage()),
+    ] {
+        let Some(backend) = attached.cloned() else {
+            continue;
+        };
+        if found
+            .iter()
+            .any(|seen| Arc::ptr_eq(&seen.backend, &backend))
+        {
+            continue;
+        }
+        found.push(Destination { name, backend });
+    }
+    found
+}
+
 /// What a restore attempted and what failed.
+#[derive(Debug, Default)]
 pub struct ImportOutcome {
     pub episodes_stored: usize,
     pub patterns_stored: usize,
     pub errors: Vec<String>,
 }
 
-/// Write episodes and then patterns into every attached backend.
+/// Write episodes and then patterns into every destination.
 ///
 /// Episodes go first: a pattern's `evidence` names episodes, so importing the
 /// pattern after its episodes keeps the link resolvable.
+///
+/// There is no `dry_run` here on purpose: a preview stops at the plan, so the
+/// one path that reaches this writer is a restore that means to write (#1379).
 pub async fn import(
-    memory: &SelfLearningMemory,
+    destinations: &[Destination],
     episodes: &[Episode],
     patterns: &[Pattern],
-    dry_run: bool,
 ) -> ImportOutcome {
-    let mut outcome = ImportOutcome {
-        episodes_stored: 0,
-        patterns_stored: 0,
-        errors: Vec::new(),
-    };
-    if dry_run {
-        return outcome;
-    }
-
-    let backends: Vec<(&str, Arc<dyn StorageBackend>)> = [
-        ("Turso", memory.turso_storage()),
-        ("cache", memory.cache_storage()),
-    ]
-    .into_iter()
-    .filter_map(|(name, backend)| backend.cloned().map(|backend| (name, backend)))
-    .collect();
+    let mut outcome = ImportOutcome::default();
 
     for episode in episodes {
         let mut stored = false;
-        for (name, backend) in &backends {
-            if let Err(error) = backend.store_episode(episode).await {
+        for destination in destinations {
+            if let Err(error) = destination.backend.store_episode(episode).await {
                 outcome.errors.push(format!(
-                    "failed to restore episode {} to {name}: {error}",
-                    episode.episode_id
+                    "failed to restore episode {} to {}: {error}",
+                    episode.episode_id, destination.name
                 ));
             } else {
                 stored = true;
@@ -211,11 +232,12 @@ pub async fn import(
 
     for pattern in patterns {
         let mut stored = false;
-        for (name, backend) in &backends {
-            if let Err(error) = backend.store_pattern(pattern).await {
+        for destination in destinations {
+            if let Err(error) = destination.backend.store_pattern(pattern).await {
                 outcome.errors.push(format!(
-                    "failed to restore pattern {} to {name}: {error}",
-                    pattern.id()
+                    "failed to restore pattern {} to {}: {error}",
+                    pattern.id(),
+                    destination.name
                 ));
             } else {
                 stored = true;

@@ -23,10 +23,15 @@
 #   ./scripts/check-do-harness-compat.sh
 # and record the output on the PR. Prose may not cite a version above this line.
 #
+# Install the *published* release, never a source build of the same version: `docs
+# sync` renders from whichever binary invoked it, so a post-release build of `main`
+# emits text the downloaded asset does not carry and the CLI-contract job fails on a
+# checkout that looked in sync locally (LESSON-102).
+#
 # Note when validating an older release by hand anyway: `doctor` also checks the applied
 # migrations of the workspace state database (`.do-harness/agent_state.db`). Against a
 # database a *newer* harness has migrated, an older binary reports `doctor check failed:
 # newer than this binary (23 applied, max 21)` — local state, not a property of this pack,
 # and one more reason to run only the newest release.
-pin = "0.11.0"
-validated_through = "0.11.0"
+pin = "0.12.0"
+validated_through = "0.12.0"

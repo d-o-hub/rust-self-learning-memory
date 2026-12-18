@@ -447,7 +447,7 @@ table below is its command index.
 | `list [OPTIONS]` | List sensor names (alias: `ls`) — flags: `--sets`, `--format <FORMAT>` |
 | `revalidate [OPTIONS]` | Report which scenarios, sensors, and checks an observed change invalidates, without running anything — flags: `--set <SET>`, `--input <FILE>`, `--changed`, `--since <REF>`, `--format <FORMAT>` |
 | `explain [OPTIONS]` | Explain which sensors the current change selects, without running them — flags: `--set <SET>`, `--changed`, `--since <REF>`, `--format <FORMAT>` |
-| `lint [OPTIONS]` | Lint the feedforward guides (AGENTS.md and skills) against the sensors — flags: `--format <FORMAT>` |
+| `lint [OPTIONS]` | Lint the feedforward guides (AGENTS.md and skills) against the sensors — flags: `--format <FORMAT>`, `--only <CHECK>`, `--max-warnings <N>`, `--strict` |
 | `status [OPTIONS]` | Report verification evidence freshness without running sensors — flags: `--set <SET>`, `--evidence <FILE>`, `--since <REF>`, `--format <FORMAT>` |
 | `sync [OPTIONS]` | Refresh `origin/main` and reconcile the local `main` branch (alias: `latest-main`) — flags: `--switch`, `--read-only`, `--reset-diverged`, `--status`, `--format <FORMAT>` |
 | `pr no-effect [OPTIONS] [PR]` | Report the prospective merge impact of a PR or revision range — flags: `--base <REV>`, `--head <REV>`, `--no-fetch`, `--format <FORMAT>` |
@@ -461,7 +461,8 @@ table below is its command index.
 | `pr sweep [OPTIONS]` | Orchestrate a deterministic, sequential PR sweep (read-only by default) — flags: `--all`, `--pr <PR>`, `--execute`, `--merge`, `--wait <SECONDS>`, `--author-policy <POLICY>`, `--format <FORMAT>` |
 | `pr update-base [OPTIONS] <PR>` | Update a pull request's branch to the latest base without overwriting author work (default is read-only; `--execute` acts only on an authorized own/known-bot head) — flags: `--execute`, `--format <FORMAT>` |
 | `skills suggest [OPTIONS] --query <TEXT>` | Rank skills by relevance to a query using metadata only — flags: `--query <TEXT>`, `--limit <N>`, `--format <FORMAT>` |
-| `skills drift [OPTIONS]` | Check manifest-managed shared skills against their pinned digests — flags: `--manifest <FILE>`, `--format <FORMAT>` |
+| `skills drift [OPTIONS]` | Check manifest-managed shared skills against their pinned digests — flags: `--manifest <FILE>`, `--strict`, `--format <FORMAT>` |
+| `skills docs [OPTIONS]` | Check that `docs/skills.md` documents exactly the skills in the tree; `--fix` rebuilds the catalog table — flags: `--fix`, `--format <FORMAT>` |
 | `skills refresh-validator [OPTIONS]` | Replace only the installed skill-creator structure validator |
 | `init-db [OPTIONS]` | Apply pending database migrations — flags: `--check`, `-y, --yes` |
 | `seed [OPTIONS]` | Seed invariants from plans/invariants.json — flags: `--prune` |
@@ -484,11 +485,17 @@ table below is its command index.
 | `distill [OPTIONS]` | Extract a heuristic from a resolved trace into a skill. Review output against the anti-AI-slop checklist (.agents/skills/skill-creator/references/anti_ai_slop.md) — flags: `--skill <SKILL>`, `--pattern <PATTERN>`, `--description <DESCRIPTION>`, `--from-trace <ID>`, `--from-strikes`, `--min-strikes <N>`, `--task <ID>`, `--to-fixture`, `--format <FORMAT>` |
 | `errors list [OPTIONS]` | List fail-fast error signatures (prefixed with `sensor:`) — flags: `--task <ID>`, `--scope <SCOPE>`, `--format <FORMAT>` |
 | `errors clear [OPTIONS]` | Clear fail-fast error signatures (`--sensor sensor:<name>`) — flags: `--sensor <SENSOR>`, `--task <ID>`, `--scope <SCOPE>`, `--force` |
-| `loc [OPTIONS] [PATH]...` | Report line-of-code state for the 500-LOC invariant — flags: `--dir <DIR>`, `--ext <EXT>`, `--format <FORMAT>`, `--warn`, `--strict` |
+| `loc [OPTIONS] [PATH]...` | Report line-of-code state for the 500-LOC invariant — flags: `--dir <DIR>`, `--ext <EXT>`, `--format <FORMAT>`, `--warn`, `--strict`, `--test-globs <GLOB>` |
 | `split [OPTIONS] <FILE>` | Extract a large top-level item into a sibling module — flags: `--target <NAME>` |
 | `helpers commitlint [OPTIONS]` | Enforce conventional commits with lowercase subjects (commitlint sensor) — flags: `--message <FILE>`, `--count <N>`, `--range <REV-RANGE>` |
 | `helpers deps [OPTIONS]` | Dependency-direction and cargo-deny gate (deps sensor) |
+| `helpers ci-workflow-costs [OPTIONS]` | Machine-readable CI workflow cost report and baseline validity check (ci-workflow-costs sensor) — flags: `--baseline <FILE>`, `--format <FORMAT>`, `--check` |
 | `helpers audit [OPTIONS] [-- <ARGS>...]` | `RustSec` advisory scan via cargo-audit (audit sensor) |
+| `helpers privacy [OPTIONS]` | Non-placeholder email addresses in the shipped templates, skills, or `AGENTS.md` (privacy sensor) |
+| `helpers promotions [OPTIONS]` | Coherence gate for recorded `*-promotion` decisions against the shipped guardian-proxy default features (check-promotions sensor) |
+| `helpers untrusted-ingest [OPTIONS]` | Prove the attacker-controlled ingest skills hold no dynamic-execution sink (untrusted-ingest sensor) |
+| `helpers repo-links [OPTIONS]` | No shipped surface may name this repository where the current one is meant (repo-links sensor) — flags: `--self-test` |
+| `helpers magic-numbers [OPTIONS]` | Numeric literals that carry meaning must be named constants (magic-numbers sensor) — flags: `--limit <N>` |
 | `eval [OPTIONS]` | Validate skill structure and benchmark skill evals — flags: `--skill <SKILL>`, `--bless`, `--list-skills`, `--fail-fast`, `--format <FORMAT>`, `--approver <NAME>`, `--no-lift`, `--agent-cmd <COMMAND>`, `--agent-timeout <SECS>`, `--strict-fixtures`, `--trials <N>` |
 | `hook install [OPTIONS]` | Write pre-commit and pre-push hooks into `.git/hooks/` — flags: `--force` |
 | `hook uninstall [OPTIONS]` | Remove managed hooks, leaving foreign hook files untouched |
@@ -506,14 +513,22 @@ table below is its command index.
 | `learn [OPTIONS] --draft` | Draft skill/guide updates from sensors that keep firing (never applies them) — flags: `--draft`, `--days <DAYS>`, `--min-fires <N>`, `--format <FORMAT>` |
 | `overlap [OPTIONS]` | Rank skill pairs by guidance overlap (Tier-2 distinctiveness advisory) — flags: `--threshold <THRESHOLD>`, `--format <FORMAT>` |
 | `maintenance [OPTIONS]` | Prune old beats and compact the state database — flags: `--prune-beats <DAYS>`, `--keep-per-task <N>` |
-| `cleanup [OPTIONS]` | Reclaim the build output of provably merged, idle worktrees — flags: `--worktrees`, `--orphans`, `--scan-root <PATH>`, `--rescue <PATH>`, `--apply`, `--unmerged-checkouts`, `--base <REF>`, `--keep <N>`, `--worktree <PATH>`, `--target-dir <PATH>`, `--include-shared`, `--optimistic`, `--format <FORMAT>` |
+| `cleanup [OPTIONS]` | Reclaim build output, checkout worktrees, or orphaned checkouts — flags: `--worktrees`, `--orphans`, `--scan-root <PATH>`, `--rescue <PATH>`, `--apply`, `--unmerged-checkouts`, `--base <REF>`, `--keep <N>`, `--worktree <PATH>`, `--target-dir <PATH>`, `--include-shared`, `--optimistic`, `--format <FORMAT>` |
+| `release status [OPTIONS]` | Report the version, the newest reachable release tag, the commits since it, and the bump the policy table derives — flags: `--ref <REV>`, `--published <TAG[,TAG]>` |
+| `release next [OPTIONS]` | The same derivation as `status`, as `--format text` (the default) or `--format json` for a caller that parses instead of reads — flags: `--ref <REV>`, `--format <FORMAT>`, `--published <TAG[,TAG]>` |
+| `release eligible [OPTIONS] <RELEASE_WORTHY> <BUMP>` | Report whether a derived bump clears the batch threshold: the gate the release workflow consumes before it opens a proposal — flags: `--force`, `--format <FORMAT>` |
+| `release prepare [OPTIONS] <VERSION>` | Apply a version to every file the `[release]` table declares: the workspace version, dependency pins, package manifests, install pins, and the declared lockfile and generated-artifact steps — flags: `--format <FORMAT>`, `--no-lock`, `--no-man` |
+| `release self-test [OPTIONS]` | Hermetic can-fail proofs for the derivation, the batch gate, the version guard, and the sweep: run it in any repository to prove the policy this binary ships still answers that history. Nothing touches the network or the checkout |
 | `release notes compose [OPTIONS] --tag <TAG> --generated <FILE> --out <FILE>` | Compose the release body: a curated header, the Consumer Impact Matrix, the artifact-version table, and the conventional-commit regrouped changelog. Hermetic: every input is a file — flags: `--tag <TAG>`, `--generated <FILE>`, `--out <FILE>`, `--curated <FILE>`, `--impact <FILE>`, `--artifacts <FILE>` |
 | `release notes check [OPTIONS] --tag <TAG> --file <FILE>` | Fail unless the release body carries the sections a reader needs — flags: `--tag <TAG>`, `--file <FILE>`, `--format <FORMAT>` |
 | `release notes seed [OPTIONS] <TAG> [FILE]` | Write the curated-header stub for one release, byte-identical to the template: the repository's `.github/release-notes-template.md` when it exists, otherwise the copy embedded in the binary. An existing file is never overwritten |
 | `release notes self-test [OPTIONS]` | Hermetic can-fail proofs: composition, regrouping, and every refusal — flags: `--format <FORMAT>` |
 | `docs sync [OPTIONS]` | Compare the generated documentation blocks with the CLI definitions; `--write` rewrites the fixable ones in place — flags: `--check`, `--write` |
+| `docs init [OPTIONS]` | Create the documentation contract an adopting repository does not have: `docs/cli.md` with a marker pair per generated block, the README `cli-commands` region, the rendered `tests/fixtures/cli-contract.json`, and a starter `docs/contracts.toml`. Existing files are never rewritten |
 | `docs links [OPTIONS]` | Check that every maintained document's local links and anchors resolve — flags: `--contracts <FILE>`, `--mode <MODE>` |
 | `docs examples [OPTIONS]` | Verify every documented example against its fixture contract |
+| `docs pins [OPTIONS]` | Check that every documented install pin matches the workspace version — flags: `--contracts <FILE>`, `--format <FORMAT>` |
+| `invariants check [OPTIONS]` | Verify every decision header in `plans/invariants.json` — its required fields, its referenced scripts, and its invariant text — flags: `--format <FORMAT>` |
 | `compliance [OPTIONS]` | Print compliance mapping to OWASP Agentic Top 10, NIST AI RMF, and EU AI Act — flags: `--framework <FRAMEWORK>`, `--format <FORMAT>` |
 | `audit-chain [OPTIONS]` | Recompute workflow event hash chain and report first divergence — flags: `--format <FORMAT>` |
 | `dora [OPTIONS]` | Derive DORA deployment metrics from git history (deterministic, read-only) — flags: `--days <DAYS>`, `--format <FORMAT>`, `--record`, `--source <SOURCE>`, `--now <UNIX_SECONDS>` |

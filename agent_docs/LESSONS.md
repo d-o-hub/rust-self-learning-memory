@@ -2602,3 +2602,57 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   invented heading — as PR #1409 did.
 - References: `scripts/lib/release-version.sh`,
   [`docs/releasing.md`](../docs/releasing.md), LESSON-096, PR #1409.
+
+## LESSON-102: A source build of the pinned version is not the pinned artifact (2026-12-18)
+
+- Issue: raising the pin to `0.12.0` regenerated `docs/cli.md` from the local
+  `do-harness 0.12.0 (fc98fda, 2026-12-18)` and `docs sync` reported all 122 blocks
+  in sync; the `Harness CLI contract` job then failed on two blocks — the published
+  asset of the same version renders `lint --only` as "Valid:
+  broken-skill-reference, …", the local build as "An unknown name is a usage error
+  that lists the valid checks, …".
+- Root cause: version equality is not artifact equality. The release asset is
+  built from `2deebcf` (2026-12-16, sha256 `e57a571d…` — the value the workflow
+  pins), while the local binary was built from later `main` (`fc98fda`, 2026-12-18)
+  after the tag; both answer `--version` with `0.12.0`. `docs sync` compares against
+  whichever binary invoked it, so the generator silently emitted text no published
+  artifact carries.
+- Why it matters: the gate compares the checkout against the *downloaded release
+  asset*, so this drift only appears in CI, and the tempting repair — pasting the
+  job's "expected" strings by hand — leaves no evidence of where they came from.
+- Detection: compare `sha256sum "$(command -v do-harness)"` with the release's
+  `checksums.txt`; a differing digest under an identical version string is a
+  post-release build.
+- Fix: regenerate from the released asset — `gh release download v<X> -R
+  d-o-hub/do-harness`, verify the tarball against `checksums.txt`, then run
+  `<asset>/do-harness docs sync --write`. Installing that release through its
+  published installer (the `install.sh` one-liner in the release notes) keeps the
+  local loop on the same artifact.
+- References: `.github/workflows/skill-evals.yml`,
+  `scripts/do-harness-version.txt`, `.agents/skills/harness/SKILL.md`, PR #1412.
+
+## LESSON-103: A gate that shells out to a missing tool reports pass (2026-12-18)
+
+- Issue: `plans/README.md` still named `v0.2.1`/`v0.2.0` after the workspace moved
+  to `0.2.2`, while the `Docs and doctests` job stayed green. PR #1412's CI log
+  shows why: `./scripts/check-docs-integrity.sh: line 198: rg: command not found`
+  printed twice, immediately followed by `[docs-integrity] All checks passed`.
+- Root cause: the version-consistency loop guarded its comparison with `if rg -q
+  …`. On a runner without ripgrep the command does not exist, bash returns 127,
+  the `if` reads that as false, and the loop body never runs — a conditional is
+  exactly where `set -e` does not fire. The step was green because it never
+  compared anything.
+- Why it matters: this gate exists to catch stale doc versions (it stopped the
+  v0.1.49 ship), so its silence is a false green on the one defect class it was
+  written for, and the printed "All checks passed" discourages anyone from
+  looking.
+- Detection: grep a green job's log for `command not found`; locally, re-run the
+  script on a PATH without the tool (`env PATH=/usr/bin:/bin
+  ./scripts/check-docs-integrity.sh`) — a gate that behaves differently there is
+  fail-open.
+- Fix: depend only on tools the job guarantees (`grep -qE`), and treat a missing
+  prerequisite as a hard failure instead of a skipped branch — the harness
+  contract already calls an unrunnable check a blocked result, not a pass
+  (`scripts/harness-check.sh`, issue #1246).
+- References: `scripts/check-docs-integrity.sh`, `.github/workflows/ci.yml`,
+  `plans/README.md`, `scripts/harness-check.sh`, PR #1412.

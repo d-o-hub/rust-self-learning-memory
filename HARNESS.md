@@ -38,7 +38,7 @@ Two modes:
 
 ## Feedback Sensors
 
-Signal sets are defined in `do-harness.toml` (pinned harness version `v0.11.0`, the
+Signal sets are defined in `do-harness.toml` (pinned harness version `v0.12.0`, the
 newest upstream release and the number tracked in `scripts/do-harness-version.txt`):
 - `feedback`: `fmt`, `loc`, `check`, `commit-ci-tokens`, `agents-md-ids` (fast local edit loop)
 - `verification`: `fmt`, `check`, `clippy`, `loc`, `deny`, `lockfile-sync`, `changelog-headings`, `shell-counters`, `lesson-distillation`, `commit-ci-tokens`, `agents-md-ids`, `merge-method`, `release-blockers`, `harness-compat`, `harness-doctrine`, `docs`, `test`, `csm-feature`, `ignored-tests`, `lint-suppressions`, `yaml-frontmatter`, `storage-backend-capabilities`, `quality-gates`, `test-fixture-duplication` (canonical local evidence boundary)
@@ -112,11 +112,12 @@ generated reference for usage, flags and defaults of each one.
 |---|---|---|
 | Prime | `sync` (`latest-main`) | Step 0 of every top-level task: refresh `origin/main` and reconcile `main` |
 | Prime | `status` | Evidence freshness for a set, without running sensors |
-| Prime | `skills` | Progressive-disclosure selection of the skill a task needs |
+| Prime | `skills` (`suggest`, `drift`, `docs`, `refresh-validator`) | Progressive-disclosure selection of the skill a task needs, plus catalog and digest checks |
 | Prime | `init-db`, `migrate`, `seed` | State-DB migrations, `do-harness.toml` schema migration, invariant seeding |
 | Design | `lint` | Lint the feedforward guides (AGENTS.md + skills) against the sensors |
 | Design | `explain`, `revalidate` | Which sensors this change selects / invalidates — without running them |
 | Design | `design-review` | Opt-in fresh-context review of a design doc |
+| Design | `invariants` (`check`) | Guard `plans/invariants.json`: required fields, referenced scripts, invariant text |
 | Implement | `loc`, `split` | 500-LOC invariant report and extraction of an oversized item |
 | Implement | `sensor` | Scaffold or validate a sensor entry |
 | Verify | `verify` (`check`) | Run a sensor set: `--set`, `--only`, `--changed`, `--since`, `--simulate`, `--strict`, `--record` |
@@ -126,14 +127,20 @@ generated reference for usage, flags and defaults of each one.
 | Distill | `learn`, `overlap`, `eval` | Draft guide updates from repeat-firing sensors, rank skill overlap, benchmark skill evals |
 | PR | `pr` | Deterministic, read-only PR analysis (any git repo) |
 | PR | `ci-explain` (`ci`) | Explain a CI run's failures and cancellations with local repro commands |
-| PR | `helpers` | Native commitlint / deps / audit / magic-numbers checks |
+| PR | `helpers` | Native sensors: `commitlint`, `deps`, `audit`, `ci-workflow-costs`, `privacy`, `promotions`, `untrusted-ingest`, `repo-links`, `magic-numbers` |
+| Release | `release status`, `next`, `eligible` | Report the derived bump, the same derivation as JSON, and whether it clears the batch threshold |
+| Release | `release prepare`, `self-test` | Apply a version to every declared file; hermetic can-fail proofs of the derivation and batch gate |
 | Release | `release notes` | Compose and validate the release body |
 | Release | `audit-chain`, `dora`, `compliance` | Event hash chain, DORA metrics, OWASP/NIST/EU-AI-Act mapping |
 | Maintain | `doctor` | Binary resolution, hook health, helper portability, state DB |
 | Maintain | `cleanup`, `maintenance` | Reclaim build output/checkouts; prune beats and compact the state DB |
-| Docs | `docs sync|links|examples` | Generated blocks (the sibling reference), links and examples |
+| Docs | `docs sync|init|links|examples|pins` | Generated blocks (the sibling reference), the documentation contract, links, examples and install pins |
 | Docs | `completions`, `man`, `version` | Shell completions, man page, version |
 | Other | `init`, `setup`, `feedback`, `job`, `hook` | Scaffold another repo, optional pack setup, impact-gated feedback, unattended jobs, git hooks |
+
+`docs links` and `docs pins` read a `docs/contracts.toml` policy file that this
+repository does not ship, so they report a missing policy rather than a
+violation; `docs sync` — the block contract CI enforces — needs no such file.
 
 `hook install` stays forbidden here: `.pre-commit-config.yaml` owns the hooks
 (`./scripts/install-hooks.sh`), and `do-harness doctor` reports what is missing.

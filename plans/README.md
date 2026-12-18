@@ -1,9 +1,9 @@
 # Plans Directory
 
-**Workspace**: `v0.2.1` (post-release development bump) ·
-**Latest published tag**: `v0.2.0`
-(`725136fe`, GitHub Release 2026-12-09T20:05:31Z, 37 assets; all four registered crates
-verified at `0.2.0` on crates.io) · **Main baseline**: `725136fe` · **Last updated**: 2026-12-10
+**Workspace**: `v0.2.2` (post-release development bump) ·
+**Latest published tag**: `v0.2.1`
+(`151ad437`, GitHub Release 2026-12-18T08:09:17Z, 37 assets) · **Main baseline**:
+`151ad437` · **Last updated**: 2026-12-18
 **Open PRs / issues**: `gh pr list --state open` / `gh issue list --state open` are the
 live sources; Dependabot group PRs may be open
 **Policy**: ADR-039 (canonical active set) + ADR-072 (authority / release path)

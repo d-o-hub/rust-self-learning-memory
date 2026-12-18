@@ -3,8 +3,9 @@
 
 set -euo pipefail
 
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+readonly SCRIPT_DIR PROJECT_ROOT
 
 CHECK_URLS="false"
 SCAN_ROOT="$PROJECT_ROOT"
@@ -195,11 +196,13 @@ if [[ -z "$workspace_version" ]]; then
 else
   for core_doc in README.md AGENTS.md plans/README.md; do
     if [[ -f "$core_doc" ]]; then
-      if rg -q "v[0-9]+\.[0-9]+\.[0-9]+" "$core_doc"; then
-        if ! rg -q "v${workspace_version}" "$core_doc"; then
-          echo "  - Version mismatch in $core_doc (expected v${workspace_version})"
-          version_failures=1
-        fi
+      # grep, not rg: the CI runner has no `rg`, where `rg -q` failed as
+      # command-not-found, the `if` read that as false, and this entire check
+      # reported "passed" without comparing a single version (LESSON-103).
+      if grep -qE "v[0-9]+\.[0-9]+\.[0-9]+" "$core_doc" &&
+        ! grep -qE "v${workspace_version}" "$core_doc"; then
+        echo "  - Version mismatch in $core_doc (expected v${workspace_version})"
+        version_failures=1
       fi
     fi
   done
@@ -287,7 +290,7 @@ fi
 
 if [[ "$CHECK_URLS" == "true" ]]; then
   echo "[docs-integrity] Checking external https links (HEAD requests)..."
-  python3 - <<'PY'
+  python3 - <<'PY' || link_failures=1
 import os
 import re
 import subprocess
@@ -327,9 +330,6 @@ if failed:
         print(f"  - {u} ({status})")
     sys.exit(2)
 PY
-  if [[ $? -ne 0 ]]; then
-    link_failures=1
-  fi
 fi
 
 if [[ $link_failures -ne 0 || $script_failures -ne 0 || $version_failures -ne 0 || $fc_failures -ne 0 ]]; then

@@ -2602,3 +2602,30 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   invented heading — as PR #1409 did.
 - References: `scripts/lib/release-version.sh`,
   [`docs/releasing.md`](../docs/releasing.md), LESSON-096, PR #1409.
+
+## LESSON-102: A source build of the pinned version is not the pinned artifact (2026-12-18)
+
+- Issue: raising the pin to `0.12.0` regenerated `docs/cli.md` from the local
+  `do-harness 0.12.0 (fc98fda, 2026-12-18)` and `docs sync` reported all 122 blocks
+  in sync; the `Harness CLI contract` job then failed on two blocks — the published
+  asset of the same version renders `lint --only` as "Valid:
+  broken-skill-reference, …", the local build as "An unknown name is a usage error
+  that lists the valid checks, …".
+- Root cause: version equality is not artifact equality. The release asset is
+  built from `2deebcf` (2026-12-16, sha256 `e57a571d…` — the value the workflow
+  pins), while the local binary was built from later `main` (`fc98fda`, 2026-12-18)
+  after the tag; both answer `--version` with `0.12.0`. `docs sync` compares against
+  whichever binary invoked it, so the generator silently emitted text no published
+  artifact carries.
+- Why it matters: the gate compares the checkout against the *downloaded release
+  asset*, so this drift only appears in CI, and the tempting repair — pasting the
+  job's "expected" strings by hand — leaves no evidence of where they came from.
+- Detection: compare `sha256sum "$(command -v do-harness)"` with the release's
+  `checksums.txt`; a differing digest under an identical version string is a
+  post-release build.
+- Fix: regenerate from the released asset — `gh release download v<X> -R
+  d-o-hub/do-harness`, verify the tarball against `checksums.txt`, then run
+  `<asset>/do-harness docs sync --write`. Installing that release with
+  `scripts/install.sh --version v<X>` keeps the local loop on the same artifact.
+- References: `.github/workflows/skill-evals.yml`,
+  `scripts/do-harness-version.txt`, `.agents/skills/harness/SKILL.md`, PR #1412.

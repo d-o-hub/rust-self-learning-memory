@@ -806,7 +806,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Report only this check; repeatable. An unknown name is a usage error that lists the valid checks, so this help does not repeat them and cannot drift from the linter's own table",
+          "help": "Report only this check; repeatable. Valid: broken-skill-reference, skill-without-contract, duplicate-instruction, skill-without-sensor, skill-routed-only",
           "index": null
         },
         {

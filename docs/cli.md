@@ -120,7 +120,7 @@ Aliases: `ls`.
 | Argument | Required | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
 | `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
-| `--only <CHECK>` (repeatable) | no | — | — | Report only this check; repeatable. An unknown name is a usage error that lists the valid checks, so this help does not repeat them and cannot drift from the linter's own table |
+| `--only <CHECK>` (repeatable) | no | — | — | Report only this check; repeatable. Valid: broken-skill-reference, skill-without-contract, duplicate-instruction, skill-without-sensor, skill-routed-only |
 | `--max-warnings <N>` | no | — | — | Fail when the warning count exceeds this budget |
 | `--strict` | no | — | — | Fail on any warning (a zero warning budget) |
 <!-- END GENERATED: cli-contract lint -->

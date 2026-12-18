@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `invariants`, `invariants check`, `skills docs`, and six `helpers` sensors
   (`ci-workflow-costs`, `privacy`, `promotions`, `untrusted-ingest`, `repo-links`,
   `magic-numbers`) — alongside the refreshed flag tables, the README command index, and
-  `tests/fixtures/cli-contract.json`, all rendered from the same source.
+  `tests/fixtures/cli-contract.json`, all rendered from the published asset itself
+  (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ## [0.2.1] - 2026-12-18
 

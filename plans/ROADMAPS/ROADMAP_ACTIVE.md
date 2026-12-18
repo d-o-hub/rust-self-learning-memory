@@ -1,9 +1,9 @@
 # Active Development Roadmap
 
-**Last Updated**: 2026-12-11
-**Released Version**: v0.2.1 (release preparation; tag and publication pending green main CI)
-**Workspace Version**: 0.2.1 (release preparation)
-**Branch**: `main` @ `a28f703e`
+**Last Updated**: 2026-12-18
+**Released Version**: v0.2.1 (published 2026-12-18)
+**Workspace Version**: 0.2.2 (development)
+**Branch**: `main` @ `151ad437`
 **Open PRs / issues**: `gh pr list` / `gh issue list` are the live sources; only this
 post-release bump PR was open when it was written
 

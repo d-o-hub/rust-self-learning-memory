@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-18
+
 ### Added
 - The full `do-harness` CLI is now part of the coding workflow instead of only its sensor
   runner. [`docs/cli.md`](docs/cli.md) is the complete command reference, generated from the
@@ -16,23 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   routes every subcommand by workflow phase, and `AGENTS.md` gains the operational rows
   (`docs sync`, `lint`, `loc`, `cleanup`, `pr`, `ci-explain`, `maintenance`).
 
-### Changed
-- The tracked harness pin moves to `v0.11.0`, the newest upstream release (no breaking changes
-  from `v0.10.0`), after a measured compat run: `check-do-harness-compat.sh` and
-  `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
-  prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
-  together.
-- A full backup of a redb store now reads every episode once instead of paging the store
-  (issue #1386). `StorageBackend::scan_all_episodes` is a new optional capability whose default
-  reports `CapabilityUnavailable` so callers page instead; `RedbStorage` implements it as one
-  read transaction over `episodes` and `episode_revisions` with one decode per row, sorted once
-  by `(modified_at, episode_id)`, and `do-memory-cli backup create` prefers it while keeping the
-  keyset-paged loop for every backend without it. Instrumented decode counts: 1,005 rows cost
-  1,005 decodes (3,015 through the paged loop) and 10,000 rows cost 10,000 (110,000 through the
-  paged loop), which is the `rows * pages` cost the issue measured at ~10.1M decodes for a
-  100k-episode store. An export whose read repeats an episode id is refused before publication.
-
 ### Fixed
+- Released `do-memory-cli` binaries are now built with the package's `full` feature set via
+  package-local cargo-dist config (`memory-cli/Cargo.toml` → `[package.metadata.dist]`), so a
+  published asset carries the Turso backend and the embedding providers. Every asset up to and
+  including `v0.2.0` was built with the default `redb` feature only, which is why the mandatory
+  released-CLI dogfood could not run against it (ACT-425); the fix is proven on a `dist build`
+  artifact and repeats on the next release's published asset.
 - Capacity-eviction reconciliation keeps every failure appended while it was awaiting a retry
   (issue #1381). Each queued backend delete failure now carries a monotonically increasing
   sequence number, and a pass removes only the rows it processed — matched by that identity — so a
@@ -104,16 +96,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hold are refused when read. The envelope is also recognized on the first record-less line
   instead of only the first raw line, so a leading blank line no longer hides it.
 
-## [0.2.1] - 2026-12-11
-
-### Fixed
-- Released `do-memory-cli` binaries are now built with the package's `full` feature set via
-  package-local cargo-dist config (`memory-cli/Cargo.toml` → `[package.metadata.dist]`), so a
-  published asset carries the Turso backend and the embedding providers. Every asset up to and
-  including `v0.2.0` was built with the default `redb` feature only, which is why the mandatory
-  released-CLI dogfood could not run against it (ACT-425); the fix is proven on a `dist build`
-  artifact and repeats on the next release's published asset.
-
 ### Changed
 - The tracked do-harness pin moves to the newest upstream release, `v0.10.0`
   (`scripts/do-harness-version.txt`, plus the prose pins in `AGENTS.md`, `HARNESS.md`, the
@@ -127,6 +109,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cold, so the 600 s default — and a 1200 s cap for `test` — reported passing work as
   `timed out`, which the evidence artifact cannot distinguish from a real failure. CI runs
   nextest directly and is unaffected by these budgets.
+- The tracked harness pin moves to `v0.11.0`, the newest upstream release (no breaking changes
+  from `v0.10.0`), after a measured compat run: `check-do-harness-compat.sh` and
+  `check-do-harness-doctrine.sh` both green against the published binary. The pin, both probes'
+  prose in `AGENTS.md`/`HARNESS.md`/the harness skill, and the `skill-evals.yml` matrix move
+  together.
+- A full backup of a redb store now reads every episode once instead of paging the store
+  (issue #1386). `StorageBackend::scan_all_episodes` is a new optional capability whose default
+  reports `CapabilityUnavailable` so callers page instead; `RedbStorage` implements it as one
+  read transaction over `episodes` and `episode_revisions` with one decode per row, sorted once
+  by `(modified_at, episode_id)`, and `do-memory-cli backup create` prefers it while keeping the
+  keyset-paged loop for every backend without it. Instrumented decode counts: 1,005 rows cost
+  1,005 decodes (3,015 through the paged loop) and 10,000 rows cost 10,000 (110,000 through the
+  paged loop), which is the `rows * pages` cost the issue measured at ~10.1M decodes for a
+  100k-episode store. An export whose read repeats an episode id is refused before publication.
 
 ## [0.2.0] - 2026-11-30
 

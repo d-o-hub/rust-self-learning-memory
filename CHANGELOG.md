@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The tracked `do-harness` pin moves to `v0.12.0` (no breaking changes; both compat
+  probes recorded green against the published binary), and [`docs/cli.md`](docs/cli.md) is
+  regenerated from it. Sixteen command contracts are new — `release status`, `release next`,
+  `release eligible`, `release prepare`, `release self-test`, `docs init`, `docs pins`,
+  `invariants`, `invariants check`, `skills docs`, and six `helpers` sensors
+  (`ci-workflow-costs`, `privacy`, `promotions`, `untrusted-ingest`, `repo-links`,
+  `magic-numbers`) — alongside the refreshed flag tables, the README command index, and
+  `tests/fixtures/cli-contract.json`, all rendered from the same source.
+
 ## [0.2.1] - 2026-12-18
 
 ### Added

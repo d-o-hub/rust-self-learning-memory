@@ -44,7 +44,7 @@ then it needs conflict surgery — and a rescued diff stops applying at all
 stranded this way in one session (LESSON-093).
 
 ## Feedback Sensors
-Pinned harness version: `v0.11.0` (the newest upstream release).
+Pinned harness version: `v0.12.0` (the newest upstream release).
 The full command surface — every subcommand grouped by workflow phase, with the
 generated reference for flags and defaults — lives in [`HARNESS.md`](../../../HARNESS.md)
 § CLI Map and [`docs/cli.md`](../../../docs/cli.md). Reach for it before inventing a

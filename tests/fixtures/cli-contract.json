@@ -123,6 +123,7 @@
       "cleanup",
       "release",
       "docs",
+      "invariants",
       "compliance",
       "audit-chain",
       "dora",
@@ -790,6 +791,54 @@
             "json"
           ],
           "help": "Output format",
+          "index": null
+        },
+        {
+          "id": "only",
+          "kind": "option",
+          "short": null,
+          "long": "only",
+          "value_names": [
+            "CHECK"
+          ],
+          "required": false,
+          "repeatable": true,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Report only this check; repeatable. An unknown name is a usage error that lists the valid checks, so this help does not repeat them and cannot drift from the linter's own table",
+          "index": null
+        },
+        {
+          "id": "max_warnings",
+          "kind": "option",
+          "short": null,
+          "long": "max-warnings",
+          "value_names": [
+            "N"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Fail when the warning count exceeds this budget",
+          "index": null
+        },
+        {
+          "id": "strict",
+          "kind": "option",
+          "short": null,
+          "long": "strict",
+          "value_names": [
+            "STRICT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Fail on any warning (a zero warning budget)",
           "index": null
         }
       ],
@@ -1909,6 +1958,7 @@
       "subcommands": [
         "suggest",
         "drift",
+        "docs",
         "refresh-validator"
       ],
       "invocable": false
@@ -1998,6 +2048,69 @@
           "default_values": [],
           "possible_values": [],
           "help": "Manifest to read; defaults to `.agents/skills-manifest.toml`",
+          "index": null
+        },
+        {
+          "id": "strict",
+          "kind": "option",
+          "short": null,
+          "long": "strict",
+          "value_names": [
+            "STRICT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Fail (exit 2) when no manifest exists instead of passing with \"nothing to check\"",
+          "index": null
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "skills docs",
+      "about": "Check that `docs/skills.md` documents exactly the skills in the tree; `--fix` rebuilds the catalog table",
+      "usage": "do-harness skills docs [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "fix",
+          "kind": "option",
+          "short": null,
+          "long": "fix",
+          "value_names": [
+            "FIX"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Rebuild the catalog table from skill frontmatter, keeping stated purposes and leaving new rows empty for the author to fill",
           "index": null
         },
         {
@@ -3392,7 +3505,23 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Fail (exit 1) when any measured file exceeds the 500-line ceiling. This is the gate the `loc` sensor runs; without it the command only reports",
+          "help": "Fail (exit 1) when any measured file exceeds the 500-line ceiling, or when the resolved scope matches no file at all. This is the gate the `loc` sensor runs; without it the command only reports",
+          "index": null
+        },
+        {
+          "id": "test_globs",
+          "kind": "option",
+          "short": null,
+          "long": "test-globs",
+          "value_names": [
+            "GLOB"
+          ],
+          "required": false,
+          "repeatable": true,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Glob for a file the ceiling does not gate (repeatable or comma-separated). Defaults to the conventional test paths (`tests/**`, `**/tests/**`, `**/*_test.*`, `**/*_tests.*`, `**/tests.*`); pass an empty value to gate every measured file",
           "index": null
         },
         {
@@ -3459,14 +3588,20 @@
     },
     {
       "path": "helpers",
-      "about": "Run the shipped helper sensors natively (commitlint/deps/audit)",
+      "about": "Run the shipped helper sensors natively (commitlint/deps/audit/magic-numbers)",
       "usage": "do-harness helpers [OPTIONS] <COMMAND>",
       "aliases": [],
       "args": [],
       "subcommands": [
         "commitlint",
         "deps",
-        "audit"
+        "ci-workflow-costs",
+        "audit",
+        "privacy",
+        "promotions",
+        "untrusted-ingest",
+        "repo-links",
+        "magic-numbers"
       ],
       "invocable": false
     },
@@ -3538,6 +3673,69 @@
       "invocable": true
     },
     {
+      "path": "helpers ci-workflow-costs",
+      "about": "Machine-readable CI workflow cost report and baseline validity check (ci-workflow-costs sensor)",
+      "usage": "do-harness helpers ci-workflow-costs [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "baseline",
+          "kind": "option",
+          "short": null,
+          "long": "baseline",
+          "value_names": [
+            "FILE"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Baseline metrics dataset (default: `plans/ci-workflow-costs.json` under the workspace root)",
+          "index": null
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        },
+        {
+          "id": "check",
+          "kind": "option",
+          "short": null,
+          "long": "check",
+          "value_names": [
+            "CHECK"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Validate the dataset and print the verdict instead of the report",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
       "path": "helpers audit",
       "about": "`RustSec` advisory scan via cargo-audit (audit sensor)",
       "usage": "do-harness helpers audit [OPTIONS] [-- <ARGS>...]",
@@ -3558,6 +3756,85 @@
           "possible_values": [],
           "help": "Extra arguments passed through to cargo audit",
           "index": 1
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "helpers privacy",
+      "about": "Non-placeholder email addresses in the shipped templates, skills, or `AGENTS.md` (privacy sensor)",
+      "usage": "do-harness helpers privacy [OPTIONS]",
+      "aliases": [],
+      "args": [],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "helpers promotions",
+      "about": "Coherence gate for recorded `*-promotion` decisions against the shipped guardian-proxy default features (check-promotions sensor)",
+      "usage": "do-harness helpers promotions [OPTIONS]",
+      "aliases": [],
+      "args": [],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "helpers untrusted-ingest",
+      "about": "Prove the attacker-controlled ingest skills hold no dynamic-execution sink (untrusted-ingest sensor)",
+      "usage": "do-harness helpers untrusted-ingest [OPTIONS]",
+      "aliases": [],
+      "args": [],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "helpers repo-links",
+      "about": "No shipped surface may name this repository where the current one is meant (repo-links sensor)",
+      "usage": "do-harness helpers repo-links [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "self_test",
+          "kind": "option",
+          "short": null,
+          "long": "self-test",
+          "value_names": [
+            "SELF_TEST"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Prove both directions over a synthetic tree instead of scanning",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "helpers magic-numbers",
+      "about": "Numeric literals that carry meaning must be named constants (magic-numbers sensor)",
+      "usage": "do-harness helpers magic-numbers [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "limit",
+          "kind": "option",
+          "short": null,
+          "long": "limit",
+          "value_names": [
+            "N"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Findings printed before the count; `0` prints every finding",
+          "index": null
         }
       ],
       "subcommands": [],
@@ -3751,7 +4028,7 @@
             "1"
           ],
           "possible_values": [],
-          "help": "Number of repeated trials to run for evaluation (default: 1)",
+          "help": "Repeated trials per eval arm, each in a fresh sandbox (default: 1)",
           "index": null
         }
       ],
@@ -4937,7 +5214,7 @@
     },
     {
       "path": "cleanup",
-      "about": "Reclaim the build output of provably merged, idle worktrees",
+      "about": "Reclaim build output, checkout worktrees, or orphaned checkouts",
       "usage": "do-harness cleanup [OPTIONS]",
       "aliases": [],
       "args": [
@@ -4954,7 +5231,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Reclaim provably-landed worktree checkouts instead of build output (dry run by default; `--apply` acts only on landed-work evidence)",
+          "help": "Checkout pass: reclaim provably-landed worktree checkouts instead of build output (dry run by default; `--apply` acts on landed work)",
           "index": null
         },
         {
@@ -4970,7 +5247,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Reclaim checkout directories of this repository that the worktree registry no longer lists (dry run by default; `--apply` acts)",
+          "help": "Checkout pass: reclaim checkout directories of this repository that the worktree registry no longer lists (dry run by default; `--apply` acts)",
           "index": null
         },
         {
@@ -4986,7 +5263,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Extra directory to scan for orphaned checkouts (repeatable)",
+          "help": "`--orphans` only: extra directory to scan for orphaned checkouts (repeatable)",
           "index": null
         },
         {
@@ -5002,7 +5279,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Directory that receives each removed checkout's rescue pack",
+          "help": "`--orphans` only: directory that receives each removed checkout's rescue pack",
           "index": null
         },
         {
@@ -5018,7 +5295,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Act on the reported verdicts (checkout reclamation only)",
+          "help": "Checkout passes only: act on the reported verdicts",
           "index": null
         },
         {
@@ -5034,7 +5311,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Also drop the checkouts of clean, local-only branches, keeping every branch ref (checkout reclamation only)",
+          "help": "Checkout passes only: also drop the checkouts of clean, local-only branches, keeping every branch ref",
           "index": null
         },
         {
@@ -5050,7 +5327,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Comparison ref for the landed-work evidence (default `origin/main`)",
+          "help": "`--worktrees` only: comparison ref for the landed-work evidence (default `origin/main`)",
           "index": null
         },
         {
@@ -5066,7 +5343,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Retain the N most recently used eligible build trees",
+          "help": "Build cleanup only: retain the N most recently used eligible build trees",
           "index": null
         },
         {
@@ -5082,7 +5359,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "Restrict to this worktree (repeatable); default: every linked worktree",
+          "help": "Build cleanup only: restrict to this worktree (repeatable); default: every linked worktree",
           "index": null
         },
         {
@@ -5098,7 +5375,7 @@
           "takes_value": true,
           "default_values": [],
           "possible_values": [],
-          "help": "A redirected build tree to consider alongside `<worktree>/target`",
+          "help": "Build cleanup only: a redirected build tree to consider alongside `<worktree>/target`",
           "index": null
         },
         {
@@ -5114,7 +5391,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Permit a build tree outside the worktree it belongs to",
+          "help": "Build cleanup only: permit a build tree outside the worktree it belongs to",
           "index": null
         },
         {
@@ -5130,7 +5407,7 @@
           "takes_value": false,
           "default_values": [],
           "possible_values": [],
-          "help": "Clean even when the merge proof is unavailable (documented risk)",
+          "help": "Build cleanup only: clean even when the merge proof is unavailable (documented risk)",
           "index": null
         },
         {
@@ -5160,14 +5437,295 @@
     },
     {
       "path": "release",
-      "about": "Release tooling: compose, validate, and seed the `GitHub` Release body",
+      "about": "Release tooling: derive the next version, and compose, validate, and seed the `GitHub` Release body",
       "usage": "do-harness release [OPTIONS] <COMMAND>",
       "aliases": [],
       "args": [],
       "subcommands": [
+        "status",
+        "next",
+        "eligible",
+        "prepare",
+        "self-test",
         "notes"
       ],
       "invocable": false
+    },
+    {
+      "path": "release status",
+      "about": "Report the version, the newest reachable release tag, the commits since it, and the bump the policy table derives",
+      "usage": "do-harness release status [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "reference",
+          "kind": "option",
+          "short": null,
+          "long": "ref",
+          "value_names": [
+            "REV"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "HEAD"
+          ],
+          "possible_values": [],
+          "help": "Revision to derive from",
+          "index": null
+        },
+        {
+          "id": "published",
+          "kind": "option",
+          "short": null,
+          "long": "published",
+          "value_names": [
+            "TAG[,TAG]"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Tags that have a published release, comma-separated. A basis tag missing from this list derives `bump=pending-release` and proposes no new version. Absent means \"not told\", which leaves the derivation as it was",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "release next",
+      "about": "The same derivation as `status`, as `--format text` (the default) or `--format json` for a caller that parses instead of reads",
+      "usage": "do-harness release next [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "reference",
+          "kind": "option",
+          "short": null,
+          "long": "ref",
+          "value_names": [
+            "REV"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "HEAD"
+          ],
+          "possible_values": [],
+          "help": "Revision to derive from",
+          "index": null
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        },
+        {
+          "id": "published",
+          "kind": "option",
+          "short": null,
+          "long": "published",
+          "value_names": [
+            "TAG[,TAG]"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Tags that have a published release, comma-separated",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "release eligible",
+      "about": "Report whether a derived bump clears the batch threshold: the gate the release workflow consumes before it opens a proposal",
+      "usage": "do-harness release eligible [OPTIONS] <RELEASE_WORTHY> <BUMP>",
+      "aliases": [],
+      "args": [
+        {
+          "id": "release_worthy",
+          "kind": "positional",
+          "short": null,
+          "long": null,
+          "value_names": [
+            "RELEASE_WORTHY"
+          ],
+          "required": true,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Commits that count toward the batch threshold (`release_worthy` in `release next`)",
+          "index": 1
+        },
+        {
+          "id": "bump",
+          "kind": "positional",
+          "short": null,
+          "long": null,
+          "value_names": [
+            "BUMP"
+          ],
+          "required": true,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "The derived bump: `major`, `minor`, or `patch`",
+          "index": 2
+        },
+        {
+          "id": "force",
+          "kind": "option",
+          "short": null,
+          "long": "force",
+          "value_names": [
+            "FORCE"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Bypass the batch threshold",
+          "index": null
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "release prepare",
+      "about": "Apply a version to every file the `[release]` table declares: the workspace version, dependency pins, package manifests, install pins, and the declared lockfile and generated-artifact steps",
+      "usage": "do-harness release prepare [OPTIONS] <VERSION>",
+      "aliases": [],
+      "args": [
+        {
+          "id": "prepare-version",
+          "kind": "positional",
+          "short": null,
+          "long": null,
+          "value_names": [
+            "VERSION"
+          ],
+          "required": true,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "The version to apply (`MAJOR.MINOR.PATCH`)",
+          "index": 1
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        },
+        {
+          "id": "no_lock",
+          "kind": "option",
+          "short": null,
+          "long": "no-lock",
+          "value_names": [
+            "NO_LOCK"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Skip the declared lockfile step",
+          "index": null
+        },
+        {
+          "id": "no_man",
+          "kind": "option",
+          "short": null,
+          "long": "no-man",
+          "value_names": [
+            "NO_MAN"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": false,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Skip the declared generated-artifact step",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "release self-test",
+      "about": "Hermetic can-fail proofs for the derivation, the batch gate, the version guard, and the sweep: run it in any repository to prove the policy this binary ships still answers that history. Nothing touches the network or the checkout",
+      "usage": "do-harness release self-test [OPTIONS]",
+      "aliases": [],
+      "args": [],
+      "subcommands": [],
+      "invocable": true
     },
     {
       "path": "release notes",
@@ -5433,8 +5991,10 @@
       "args": [],
       "subcommands": [
         "sync",
+        "init",
         "links",
-        "examples"
+        "examples",
+        "pins"
       ],
       "invocable": false
     },
@@ -5477,6 +6037,15 @@
           "index": null
         }
       ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "docs init",
+      "about": "Create the documentation contract an adopting repository does not have: `docs/cli.md` with a marker pair per generated block, the README `cli-commands` region, the rendered `tests/fixtures/cli-contract.json`, and a starter `docs/contracts.toml`. Existing files are never rewritten",
+      "usage": "do-harness docs init [OPTIONS]",
+      "aliases": [],
+      "args": [],
       "subcommands": [],
       "invocable": true
     },
@@ -5533,6 +6102,95 @@
       "usage": "do-harness docs examples [OPTIONS]",
       "aliases": [],
       "args": [],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "docs pins",
+      "about": "Check that every documented install pin matches the workspace version",
+      "usage": "do-harness docs pins [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "contracts",
+          "kind": "option",
+          "short": null,
+          "long": "contracts",
+          "value_names": [
+            "FILE"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [],
+          "possible_values": [],
+          "help": "Policy file (default: `docs/contracts.toml`)",
+          "index": null
+        },
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        }
+      ],
+      "subcommands": [],
+      "invocable": true
+    },
+    {
+      "path": "invariants",
+      "about": "Guard the architecture decision record (`plans/invariants.json`)",
+      "usage": "do-harness invariants [OPTIONS] <COMMAND>",
+      "aliases": [],
+      "args": [],
+      "subcommands": [
+        "check"
+      ],
+      "invocable": false
+    },
+    {
+      "path": "invariants check",
+      "about": "Verify every decision header in `plans/invariants.json` — its required fields, its referenced scripts, and its invariant text",
+      "usage": "do-harness invariants check [OPTIONS]",
+      "aliases": [],
+      "args": [
+        {
+          "id": "format",
+          "kind": "option",
+          "short": null,
+          "long": "format",
+          "value_names": [
+            "FORMAT"
+          ],
+          "required": false,
+          "repeatable": false,
+          "takes_value": true,
+          "default_values": [
+            "text"
+          ],
+          "possible_values": [
+            "text",
+            "json"
+          ],
+          "help": "Output format",
+          "index": null
+        }
+      ],
       "subcommands": [],
       "invocable": true
     },

@@ -120,6 +120,9 @@ Aliases: `ls`.
 | Argument | Required | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
 | `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+| `--only <CHECK>` (repeatable) | no | — | — | Report only this check; repeatable. An unknown name is a usage error that lists the valid checks, so this help does not repeat them and cannot drift from the linter's own table |
+| `--max-warnings <N>` | no | — | — | Fail when the warning count exceeds this budget |
+| `--strict` | no | — | — | Fail on any warning (a zero warning budget) |
 <!-- END GENERATED: cli-contract lint -->
 
 ### `status`
@@ -288,7 +291,7 @@ Aliases: `readiness`, `check`.
 <!-- BEGIN GENERATED: cli-contract skills -->
 `do-harness skills [OPTIONS] <COMMAND>`
 
-Subcommands: `suggest`, `drift`, `refresh-validator`.
+Subcommands: `suggest`, `drift`, `docs`, `refresh-validator`.
 <!-- END GENERATED: cli-contract skills -->
 
 #### `skills suggest`
@@ -309,8 +312,19 @@ Subcommands: `suggest`, `drift`, `refresh-validator`.
 | Argument | Required | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
 | `--manifest <FILE>` | no | — | — | Manifest to read; defaults to `.agents/skills-manifest.toml` |
+| `--strict` | no | — | — | Fail (exit 2) when no manifest exists instead of passing with "nothing to check" |
 | `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
 <!-- END GENERATED: cli-contract skills drift -->
+
+#### `skills docs`
+<!-- BEGIN GENERATED: cli-contract skills docs -->
+`do-harness skills docs [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--fix` | no | — | — | Rebuild the catalog table from skill frontmatter, keeping stated purposes and leaving new rows empty for the author to fill |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+<!-- END GENERATED: cli-contract skills docs -->
 
 #### `skills refresh-validator`
 <!-- BEGIN GENERATED: cli-contract skills refresh-validator -->
@@ -582,7 +596,8 @@ Subcommands: `list`, `clear`.
 | `--ext <EXT>` (repeatable) | no | — | — | Scan extension (repeatable or comma-separated, e.g. rs, ts, tsx) |
 | `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
 | `--warn` | no | — | — | Show only files at or above the 450-line decomposition threshold |
-| `--strict` | no | — | — | Fail (exit 1) when any measured file exceeds the 500-line ceiling. This is the gate the `loc` sensor runs; without it the command only reports |
+| `--strict` | no | — | — | Fail (exit 1) when any measured file exceeds the 500-line ceiling, or when the resolved scope matches no file at all. This is the gate the `loc` sensor runs; without it the command only reports |
+| `--test-globs <GLOB>` (repeatable) | no | — | — | Glob for a file the ceiling does not gate (repeatable or comma-separated). Defaults to the conventional test paths (`tests/**`, `**/tests/**`, `**/*_test.*`, `**/*_tests.*`, `**/tests.*`); pass an empty value to gate every measured file |
 | `[PATH]` (repeatable) | no | — | — | Files or directories to measure (default: scan workspace roots) |
 <!-- END GENERATED: cli-contract loc -->
 
@@ -600,7 +615,7 @@ Subcommands: `list`, `clear`.
 <!-- BEGIN GENERATED: cli-contract helpers -->
 `do-harness helpers [OPTIONS] <COMMAND>`
 
-Subcommands: `commitlint`, `deps`, `audit`.
+Subcommands: `commitlint`, `deps`, `ci-workflow-costs`, `audit`, `privacy`, `promotions`, `untrusted-ingest`, `repo-links`, `magic-numbers`.
 <!-- END GENERATED: cli-contract helpers -->
 
 #### `helpers commitlint`
@@ -619,6 +634,17 @@ Subcommands: `commitlint`, `deps`, `audit`.
 `do-harness helpers deps [OPTIONS]`
 <!-- END GENERATED: cli-contract helpers deps -->
 
+#### `helpers ci-workflow-costs`
+<!-- BEGIN GENERATED: cli-contract helpers ci-workflow-costs -->
+`do-harness helpers ci-workflow-costs [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--baseline <FILE>` | no | — | — | Baseline metrics dataset (default: `plans/ci-workflow-costs.json` under the workspace root) |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+| `--check` | no | — | — | Validate the dataset and print the verdict instead of the report |
+<!-- END GENERATED: cli-contract helpers ci-workflow-costs -->
+
 #### `helpers audit`
 <!-- BEGIN GENERATED: cli-contract helpers audit -->
 `do-harness helpers audit [OPTIONS] [-- <ARGS>...]`
@@ -627,6 +653,39 @@ Subcommands: `commitlint`, `deps`, `audit`.
 | --- | --- | --- | --- | --- |
 | `[ARGS]` (repeatable) | no | — | — | Extra arguments passed through to cargo audit |
 <!-- END GENERATED: cli-contract helpers audit -->
+
+#### `helpers privacy`
+<!-- BEGIN GENERATED: cli-contract helpers privacy -->
+`do-harness helpers privacy [OPTIONS]`
+<!-- END GENERATED: cli-contract helpers privacy -->
+
+#### `helpers promotions`
+<!-- BEGIN GENERATED: cli-contract helpers promotions -->
+`do-harness helpers promotions [OPTIONS]`
+<!-- END GENERATED: cli-contract helpers promotions -->
+
+#### `helpers untrusted-ingest`
+<!-- BEGIN GENERATED: cli-contract helpers untrusted-ingest -->
+`do-harness helpers untrusted-ingest [OPTIONS]`
+<!-- END GENERATED: cli-contract helpers untrusted-ingest -->
+
+#### `helpers repo-links`
+<!-- BEGIN GENERATED: cli-contract helpers repo-links -->
+`do-harness helpers repo-links [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--self-test` | no | — | — | Prove both directions over a synthetic tree instead of scanning |
+<!-- END GENERATED: cli-contract helpers repo-links -->
+
+#### `helpers magic-numbers`
+<!-- BEGIN GENERATED: cli-contract helpers magic-numbers -->
+`do-harness helpers magic-numbers [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--limit <N>` | no | — | — | Findings printed before the count; `0` prints every finding |
+<!-- END GENERATED: cli-contract helpers magic-numbers -->
 
 ### `eval`
 <!-- BEGIN GENERATED: cli-contract eval -->
@@ -644,7 +703,7 @@ Subcommands: `commitlint`, `deps`, `audit`.
 | `--agent-cmd <COMMAND>` | no | — | — | Run once per eval case instead of the deterministic walkthrough. cwd is the sandbox root; the prompt is in `$DO_HARNESS_PROMPT` and on stdin. Captured output is redacted and bounded; stdout is saved to `agent_stdout.txt` for assertions |
 | `--agent-timeout <SECS>` | no | `600` | — | Kill an agent run after this many seconds |
 | `--strict-fixtures` | no | — | — | Fail skills whose fixture has dataset-quality gaps (thin cases, no negative out-of-scope case) |
-| `--trials <N>` | no | `1` | — | Number of repeated trials to run for evaluation (default: 1) |
+| `--trials <N>` | no | `1` | — | Repeated trials per eval arm, each in a fresh sandbox (default: 1) |
 <!-- END GENERATED: cli-contract eval -->
 
 ### `hook`
@@ -850,18 +909,18 @@ Subcommands: `new`.
 
 | Argument | Required | Default | Possible values | Description |
 | --- | --- | --- | --- | --- |
-| `--worktrees` | no | — | — | Reclaim provably-landed worktree checkouts instead of build output (dry run by default; `--apply` acts only on landed-work evidence) |
-| `--orphans` | no | — | — | Reclaim checkout directories of this repository that the worktree registry no longer lists (dry run by default; `--apply` acts) |
-| `--scan-root <PATH>` (repeatable) | no | — | — | Extra directory to scan for orphaned checkouts (repeatable) |
-| `--rescue <PATH>` | no | — | — | Directory that receives each removed checkout's rescue pack |
-| `--apply` | no | — | — | Act on the reported verdicts (checkout reclamation only) |
-| `--unmerged-checkouts` | no | — | — | Also drop the checkouts of clean, local-only branches, keeping every branch ref (checkout reclamation only) |
-| `--base <REF>` | no | — | — | Comparison ref for the landed-work evidence (default `origin/main`) |
-| `--keep <N>` | no | — | — | Retain the N most recently used eligible build trees |
-| `--worktree <PATH>` (repeatable) | no | — | — | Restrict to this worktree (repeatable); default: every linked worktree |
-| `--target-dir <PATH>` (repeatable) | no | — | — | A redirected build tree to consider alongside `<worktree>/target` |
-| `--include-shared` | no | — | — | Permit a build tree outside the worktree it belongs to |
-| `--optimistic` | no | — | — | Clean even when the merge proof is unavailable (documented risk) |
+| `--worktrees` | no | — | — | Checkout pass: reclaim provably-landed worktree checkouts instead of build output (dry run by default; `--apply` acts on landed work) |
+| `--orphans` | no | — | — | Checkout pass: reclaim checkout directories of this repository that the worktree registry no longer lists (dry run by default; `--apply` acts) |
+| `--scan-root <PATH>` (repeatable) | no | — | — | `--orphans` only: extra directory to scan for orphaned checkouts (repeatable) |
+| `--rescue <PATH>` | no | — | — | `--orphans` only: directory that receives each removed checkout's rescue pack |
+| `--apply` | no | — | — | Checkout passes only: act on the reported verdicts |
+| `--unmerged-checkouts` | no | — | — | Checkout passes only: also drop the checkouts of clean, local-only branches, keeping every branch ref |
+| `--base <REF>` | no | — | — | `--worktrees` only: comparison ref for the landed-work evidence (default `origin/main`) |
+| `--keep <N>` | no | — | — | Build cleanup only: retain the N most recently used eligible build trees |
+| `--worktree <PATH>` (repeatable) | no | — | — | Build cleanup only: restrict to this worktree (repeatable); default: every linked worktree |
+| `--target-dir <PATH>` (repeatable) | no | — | — | Build cleanup only: a redirected build tree to consider alongside `<worktree>/target` |
+| `--include-shared` | no | — | — | Build cleanup only: permit a build tree outside the worktree it belongs to |
+| `--optimistic` | no | — | — | Build cleanup only: clean even when the merge proof is unavailable (documented risk) |
 | `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
 <!-- END GENERATED: cli-contract cleanup -->
 
@@ -869,8 +928,58 @@ Subcommands: `new`.
 <!-- BEGIN GENERATED: cli-contract release -->
 `do-harness release [OPTIONS] <COMMAND>`
 
-Subcommands: `notes`.
+Subcommands: `status`, `next`, `eligible`, `prepare`, `self-test`, `notes`.
 <!-- END GENERATED: cli-contract release -->
+
+#### `release status`
+<!-- BEGIN GENERATED: cli-contract release status -->
+`do-harness release status [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--ref <REV>` | no | `HEAD` | — | Revision to derive from |
+| `--published <TAG[,TAG]>` | no | — | — | Tags that have a published release, comma-separated. A basis tag missing from this list derives `bump=pending-release` and proposes no new version. Absent means "not told", which leaves the derivation as it was |
+<!-- END GENERATED: cli-contract release status -->
+
+#### `release next`
+<!-- BEGIN GENERATED: cli-contract release next -->
+`do-harness release next [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--ref <REV>` | no | `HEAD` | — | Revision to derive from |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+| `--published <TAG[,TAG]>` | no | — | — | Tags that have a published release, comma-separated |
+<!-- END GENERATED: cli-contract release next -->
+
+#### `release eligible`
+<!-- BEGIN GENERATED: cli-contract release eligible -->
+`do-harness release eligible [OPTIONS] <RELEASE_WORTHY> <BUMP>`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<RELEASE_WORTHY>` | yes | — | — | Commits that count toward the batch threshold (`release_worthy` in `release next`) |
+| `<BUMP>` | yes | — | — | The derived bump: `major`, `minor`, or `patch` |
+| `--force` | no | — | — | Bypass the batch threshold |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+<!-- END GENERATED: cli-contract release eligible -->
+
+#### `release prepare`
+<!-- BEGIN GENERATED: cli-contract release prepare -->
+`do-harness release prepare [OPTIONS] <VERSION>`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `<VERSION>` | yes | — | — | The version to apply (`MAJOR.MINOR.PATCH`) |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+| `--no-lock` | no | — | — | Skip the declared lockfile step |
+| `--no-man` | no | — | — | Skip the declared generated-artifact step |
+<!-- END GENERATED: cli-contract release prepare -->
+
+#### `release self-test`
+<!-- BEGIN GENERATED: cli-contract release self-test -->
+`do-harness release self-test [OPTIONS]`
+<!-- END GENERATED: cli-contract release self-test -->
 
 #### `release notes`
 <!-- BEGIN GENERATED: cli-contract release notes -->
@@ -927,7 +1036,7 @@ Subcommands: `compose`, `check`, `seed`, `self-test`.
 <!-- BEGIN GENERATED: cli-contract docs -->
 `do-harness docs [OPTIONS] <COMMAND>`
 
-Subcommands: `sync`, `links`, `examples`.
+Subcommands: `sync`, `init`, `links`, `examples`, `pins`.
 <!-- END GENERATED: cli-contract docs -->
 
 #### `docs sync`
@@ -939,6 +1048,11 @@ Subcommands: `sync`, `links`, `examples`.
 | `--check` | no | — | — | Compare and report; the default, and the sensor's mode |
 | `--write` | no | — | — | Rewrite the out-of-date blocks in place, then re-verify. Refused while `CI` is set; never inserts or deletes a marker pair |
 <!-- END GENERATED: cli-contract docs sync -->
+
+#### `docs init`
+<!-- BEGIN GENERATED: cli-contract docs init -->
+`do-harness docs init [OPTIONS]`
+<!-- END GENERATED: cli-contract docs init -->
 
 #### `docs links`
 <!-- BEGIN GENERATED: cli-contract docs links -->
@@ -954,6 +1068,32 @@ Subcommands: `sync`, `links`, `examples`.
 <!-- BEGIN GENERATED: cli-contract docs examples -->
 `do-harness docs examples [OPTIONS]`
 <!-- END GENERATED: cli-contract docs examples -->
+
+#### `docs pins`
+<!-- BEGIN GENERATED: cli-contract docs pins -->
+`do-harness docs pins [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--contracts <FILE>` | no | — | — | Policy file (default: `docs/contracts.toml`) |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+<!-- END GENERATED: cli-contract docs pins -->
+
+### `invariants`
+<!-- BEGIN GENERATED: cli-contract invariants -->
+`do-harness invariants [OPTIONS] <COMMAND>`
+
+Subcommands: `check`.
+<!-- END GENERATED: cli-contract invariants -->
+
+#### `invariants check`
+<!-- BEGIN GENERATED: cli-contract invariants check -->
+`do-harness invariants check [OPTIONS]`
+
+| Argument | Required | Default | Possible values | Description |
+| --- | --- | --- | --- | --- |
+| `--format <FORMAT>` | no | `text` | `text`, `json` | Output format |
+<!-- END GENERATED: cli-contract invariants check -->
 
 ### `compliance`
 <!-- BEGIN GENERATED: cli-contract compliance -->

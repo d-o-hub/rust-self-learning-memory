@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/fixtures/cli-contract.json`, all rendered from the published asset itself
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
+### Fixed
+- `scripts/check-docs-integrity.sh` compares versions with `grep` instead of `rg`: the CI
+  runner has no ripgrep, so `rg -q` failed as command-not-found, the `if` read that as
+  false, and the core-doc version gate reported "passed" without comparing anything — which
+  is how `plans/README.md` still said `v0.2.1` after the workspace moved to `0.2.2`. The
+  header now names `v0.2.2` and the `v0.2.1` tag, and the check fails again on a mismatch
+  with or without `rg` on PATH (LESSON-103).
+
 ## [0.2.1] - 2026-12-18
 
 ### Added

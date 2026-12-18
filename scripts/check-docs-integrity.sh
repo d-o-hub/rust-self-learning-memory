@@ -199,11 +199,10 @@ else
       # grep, not rg: the CI runner has no `rg`, where `rg -q` failed as
       # command-not-found, the `if` read that as false, and this entire check
       # reported "passed" without comparing a single version (LESSON-103).
-      if grep -qE "v[0-9]+\.[0-9]+\.[0-9]+" "$core_doc"; then
-        if ! grep -qE "v${workspace_version}" "$core_doc"; then
-          echo "  - Version mismatch in $core_doc (expected v${workspace_version})"
-          version_failures=1
-        fi
+      if grep -qE "v[0-9]+\.[0-9]+\.[0-9]+" "$core_doc" &&
+        ! grep -qE "v${workspace_version}" "$core_doc"; then
+        echo "  - Version mismatch in $core_doc (expected v${workspace_version})"
+        version_failures=1
       fi
     fi
   done

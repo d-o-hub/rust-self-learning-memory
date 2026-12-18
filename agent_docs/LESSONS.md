@@ -2537,3 +2537,62 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   its own assertion; CI runs the same commands under its own job budgets and is unaffected.
 - References: `do-harness.toml`, `HARNESS.md`, `scripts/quality-gates.sh`,
   `agent_docs/running_tests.md`.
+
+## LESSON-100: A cancelled leg is a concurrency artefact — read its steps and annotation before re-running (2026-12-18)
+
+- Issue: three consecutive `CI` runs on `fix/1381-eviction-queue-identity`
+  (`50133013505`, `50135325057`, `50144655969` at attempt 3) each ended
+  `cancelled`, with `Multi-Platform Test (macos-latest)` rows carrying long
+  durations that read as a runner dying mid-suite, and `CI / Required` reporting
+  `failure` on every sha — so the merge gate refused each time.
+- Root cause: `.github/workflows/ci.yml` declares `concurrency: group: ${{
+  github.workflow }}-${{ github.head_ref || github.ref }}` with
+  `cancel-in-progress: true`, so every push to the branch cancelled the run
+  already in flight. The job's own annotation names it — `Canceling since a
+  higher priority waiting request for CI-fix/<branch> exists` — and the same job
+  carries GitHub's `notice`: "Due to capacity constraints, jobs targeting macOS
+  arm64 runners may experience longer queue times." The duration belongs to the
+  arm64 queue, not to a test.
+- Why it matters: `gh pr checks` prints the cancelled row as `fail` with a
+  duration (LESSON-041), and both obvious repairs are wrong — diagnosing a test
+  that never ran, or `gh run rerun <id> --failed`, which replays the same queue
+  and buys another cycle. In `50144655969` the cancel landed on step 5
+  `Setup Rust` with `Run tests on macos-latest` still `skipped`, so nothing of
+  the change was exercised.
+- Detection: read the job's steps, then its annotations, before any diagnosis —
+  `gh api repos/{owner}/{repo}/actions/runs/<id>/jobs` (a `skipped` test step
+  means the leg exercised nothing) and
+  `gh api repos/{owner}/{repo}/check-runs/<job_id>/annotations`. `higher priority
+  waiting request` is concurrency; a bare `The operation was canceled.` is the
+  host giving up.
+- Fix/prevention: push once per review cycle and let the suite finish — batching
+  local edits costs less than re-paying the macOS queue — then re-run `--failed`
+  only after the last push. Never `--admin` past a cancelled required check.
+- References: `.github/workflows/ci.yml`,
+  [`.agents/skills/ci-poll/SKILL.md`](../.agents/skills/ci-poll/SKILL.md),
+  [`ci_guidance.md`](ci_guidance.md), LESSON-041.
+
+## LESSON-101: `release-manager prepare` is a release-time verb — a post-release bump re-files shipped notes (2026-12-18)
+
+- Issue: after v0.2.1 was published, the post-release bump
+  (`./scripts/release-manager.sh prepare 0.2.2 --execute`, checklist step 7 of
+  [`docs/releasing.md`](../docs/releasing.md)) inserted `## [0.2.2] - 2026-12-18`
+  directly under `## [Unreleased]`, above the bullets the `v0.2.1` tag had
+  already published. The reviewed PR advertised a release that does not exist and
+  would have credited the next one with shipped work.
+- Root cause: the CHANGELOG rewrite is one substitution in
+  `scripts/lib/release-version.sh`
+  (`s/^## \[Unreleased\]$/## [Unreleased]\n\n## [<version>] - <date>/`) — correct
+  for the release that consumes `Unreleased`, wrong for a bump that only advances
+  the version, because the entries below the inserted heading belong to the
+  previous tag. `check-changelog-headings.sh` accepts both shapes, so no sensor
+  fires.
+- Detection: compare the newest `## [x.y.z]` heading against
+  `git tag --list "v<workspace version>"`: a heading with no tag, sitting above
+  bullets the previous tag already published, means the fold is misattributed.
+- Fix: keep the prepared heading only when that version is about to be released;
+  for a post-release bump, move the shipped bullets back under their released
+  section with the publication date, leave `[Unreleased]` empty, and delete the
+  invented heading — as PR #1409 did.
+- References: `scripts/lib/release-version.sh`,
+  [`docs/releasing.md`](../docs/releasing.md), LESSON-096, PR #1409.

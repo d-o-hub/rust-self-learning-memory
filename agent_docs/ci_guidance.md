@@ -14,6 +14,30 @@ Local checks must match CI exactly to prevent "works locally, fails in CI".
 
 Use `./scripts/code-quality.sh` wrappers for CI parity.
 
+## Cancelled Legs Are Concurrency, Not Failure (LESSON-100)
+
+`.github/workflows/ci.yml` sets `concurrency.cancel-in-progress: true` on a
+per-branch group, so a second push cancels the run already in flight. The
+cancelled job then carries the annotation
+`Canceling since a higher priority waiting request for CI-<branch> exists`, next
+to GitHub's macOS notice ("Due to capacity constraints, jobs targeting macOS
+arm64 runners may experience longer queue times") — which is why the row's
+duration looks like a slow suite rather than a cancel.
+
+Diagnose before re-running:
+
+```bash
+# Which step died? A skipped `Run tests …` entry means nothing was exercised.
+gh api repos/{owner}/{repo}/actions/runs/<run_id>/jobs \
+  --jq '.jobs[] | {name, conclusion, steps: [.steps[] | "\(.name)=\(.conclusion)"]}'
+# Why was it cancelled?
+gh api repos/{owner}/{repo}/check-runs/<job_id>/annotations --jq '.[].message'
+```
+
+`gh run rerun <id> --failed` replays the same arm64 queue, so batch edits, push
+once, and re-run only after the last push. A cancelled required check keeps
+`mergeStateStatus` away from `CLEAN`; never merge past it.
+
 ## Benchmark Workflow Sync (CRITICAL)
 
 The benchmark workflow (`benchmarks.yml`) **dynamically discovers** bench names from `benches/Cargo.toml` at runtime. No manual sync is needed when adding or removing benchmarks — just update `benches/Cargo.toml` and the workflow picks up changes automatically.

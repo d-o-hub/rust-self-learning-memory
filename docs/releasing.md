@@ -114,7 +114,12 @@ is idempotent.
 6. `./scripts/release-manager.sh wait-release` — then verify the published
    artifacts.
 7. Post-release: bump the workspace in a follow-up PR, so version drift stays
-   `version_not_advanced` rather than an untagged release candidate.
+   `version_not_advanced` rather than an untagged release candidate. Drop the
+   `## [<new version>] - <date>` heading `prepare` inserts on the way: it is a
+   release-time rewrite, so here it lands above notes the tag already published
+   and would credit them to a version that was never released. Move those bullets
+   under their released section, correct its date, and leave `[Unreleased]` empty
+   (LESSON-101).
 
 ## Related
 

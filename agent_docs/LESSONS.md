@@ -2553,6 +2553,11 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   carries GitHub's `notice`: "Due to capacity constraints, jobs targeting macOS
   arm64 runners may experience longer queue times." The duration belongs to the
   arm64 queue, not to a test.
+- Second cause, same word: that notice also rides on a job the platform never
+  started. PR #1410's own macOS leg ended `cancelled` after 21 minutes with
+  `The job was not acquired by Runner of type hosted even after multiple
+  attempts` and an empty step list — no step ran at all. Concurrency and capacity
+  produce one identical `CANCELLED` row, and neither is a test result.
 - Why it matters: `gh pr checks` prints the cancelled row as `fail` with a
   duration (LESSON-041), and both obvious repairs are wrong — diagnosing a test
   that never ran, or `gh run rerun <id> --failed`, which replays the same queue
@@ -2563,8 +2568,9 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   `gh api repos/{owner}/{repo}/actions/runs/<id>/jobs` (a `skipped` test step
   means the leg exercised nothing) and
   `gh api repos/{owner}/{repo}/check-runs/<job_id>/annotations`. `higher priority
-  waiting request` is concurrency; a bare `The operation was canceled.` is the
-  host giving up.
+  waiting request` is concurrency, `not acquired by Runner of type hosted` is
+  capacity starvation (steps empty), and a bare `The operation was canceled.` is
+  the host giving up mid-step.
 - Fix/prevention: push once per review cycle and let the suite finish — batching
   local edits costs less than re-paying the macOS queue — then re-run `--failed`
   only after the last push. Never `--admin` past a cancelled required check.

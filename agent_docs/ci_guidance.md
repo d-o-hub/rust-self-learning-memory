@@ -24,6 +24,11 @@ to GitHub's macOS notice ("Due to capacity constraints, jobs targeting macOS
 arm64 runners may experience longer queue times") — which is why the row's
 duration looks like a slow suite rather than a cancel.
 
+The same `CANCELLED` row also comes from capacity: a job that never started
+carries `The job was not acquired by Runner of type hosted even after multiple
+attempts` and an empty step list, which only a retry can clear. Neither cause is
+a test result, so read the annotation before believing either one.
+
 Diagnose before re-running:
 
 ```bash

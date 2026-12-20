@@ -9,6 +9,9 @@ pub mod empty_diagnostics;
 pub mod extract;
 #[cfg(test)]
 mod extract_tests;
+#[cfg(test)]
+mod inspection_tests;
+pub mod inventory;
 pub mod list;
 pub mod output;
 pub mod search;

@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ### Fixed
+- Reflection failure analysis counts recorded evidence only (issue #1411): an `Error` or a
+  `Timeout` is a confirmed failure, a `Success` is a success, and a step with no result is
+  unknown rather than failed. Failure totals, problematic-tool selection and streak analysis
+  now share that classification, so `Error → Success → Error → Success → Error` on one tool
+  reports three failures with no streak instead of "three consecutive failures", three
+  unrecorded steps produce no tool-failure claim, and a streak is reported with its bounded
+  step range only while consecutive same-tool failures actually occurred.
 - `scripts/check-docs-integrity.sh` compares versions with `grep` instead of `rg`: the CI
   runner has no ripgrep, so `rg -q` failed as command-not-found, the `if` read that as
   false, and the core-doc version gate reported "passed" without comparing anything — which

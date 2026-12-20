@@ -1,6 +1,7 @@
 //! Improvement opportunity analysis for episode reflections
 
 use crate::episode::Episode;
+use crate::reflection::step_evidence;
 use crate::types::{ExecutionResult, TaskOutcome};
 
 /// Identify areas for improvement
@@ -18,8 +19,9 @@ pub(super) fn identify_improvements(episode: &Episode, max_items: usize) -> Vec<
         _ => {}
     }
 
-    // Check for failed steps
-    let failed_steps = episode.failed_steps_count();
+    // Check for failed steps. Only recorded errors and timeouts count: a step
+    // with no result is missing evidence, not a failure (issue #1411).
+    let failed_steps = step_evidence::confirmed_failure_count(episode);
     if failed_steps > 0 {
         improvements.push(format!(
             "Reduce failed execution steps (current: {failed_steps})"
@@ -105,20 +107,19 @@ pub(super) fn analyze_improvement_opportunities(episode: &Episode) -> Vec<String
 // Helper methods
 
 fn identify_problematic_tool(episode: &Episode) -> Option<String> {
-    let mut tool_failures: std::collections::HashMap<&str, usize> =
-        std::collections::HashMap::new();
-
-    for step in &episode.steps {
-        if !step.is_success() {
-            *tool_failures.entry(step.tool.as_str()).or_insert(0) += 1;
-        }
-    }
-
-    tool_failures
-        .iter()
-        .max_by_key(|&(_, count)| count)
-        .filter(|&(_, count)| *count >= 2)
-        .map(|(tool, count)| format!("Tool '{tool}' failed {count} times - needs attention"))
+    // `tool_failure_evidence` is sorted by total, then streak, then tool name, so
+    // equal counts always name the same tool.
+    step_evidence::tool_failure_evidence(episode)
+        .into_iter()
+        .find(|evidence| evidence.total >= 2)
+        .map(|evidence| {
+            format!(
+                "Tool '{}' failed {} times ({}) - needs attention",
+                evidence.tool,
+                evidence.total,
+                evidence.step_positions()
+            )
+        })
 }
 
 fn identify_repeated_errors(episode: &Episode) -> Option<String> {
@@ -182,27 +183,45 @@ fn identify_redundancy(episode: &Episode) -> Option<String> {
 }
 
 fn analyze_error_root_causes(episode: &Episode) -> Option<String> {
-    let error_steps: Vec<_> = episode.steps.iter().filter(|s| !s.is_success()).collect();
+    let evidence = step_evidence::tool_failure_evidence(episode);
+    let confirmed: usize = evidence.iter().map(|item| item.total).sum();
 
-    if error_steps.len() >= 3 {
-        // Check if errors follow a pattern
-        let error_tools: Vec<_> = error_steps.iter().map(|s| s.tool.as_str()).collect();
-        let unique_error_tools: std::collections::HashSet<_> = error_tools.iter().collect();
+    if confirmed < 3 {
+        return None;
+    }
 
-        if unique_error_tools.len() == 1 {
-            Some(format!(
-                "Systematic issue with '{}' - {} consecutive failures suggest incompatibility or misconfiguration",
-                error_tools[0],
-                error_steps.len()
-            ))
-        } else {
-            Some(format!(
-                "Multiple failure points ({} tools) - review overall approach and prerequisites",
-                unique_error_tools.len()
-            ))
-        }
-    } else {
-        None
+    // A streak is only claimed when three or more consecutive same-tool failures
+    // were actually recorded; the guard above counts every confirmed failure.
+    let best_streak = evidence
+        .iter()
+        .filter(|item| item.longest_streak >= 3)
+        .max_by(|a, b| {
+            a.longest_streak
+                .cmp(&b.longest_streak)
+                .then_with(|| b.total.cmp(&a.total))
+                .then_with(|| b.tool.cmp(&a.tool))
+        });
+
+    if let Some(item) = best_streak {
+        let (start, end) = item.longest_streak_steps.unwrap_or((0, 0));
+        return Some(format!(
+            "Systematic issue with '{}' - {} consecutive failures (steps {start}-{end})",
+            item.tool, item.longest_streak
+        ));
+    }
+
+    match evidence.as_slice() {
+        [] => None,
+        [single] => Some(format!(
+            "Tool '{}' failed {} times ({}) without a consecutive run - intermittent failures",
+            single.tool,
+            single.total,
+            single.step_positions()
+        )),
+        many => Some(format!(
+            "Multiple failure points ({} tools, {confirmed} confirmed failures) without a consecutive run - review the failing steps",
+            many.len()
+        )),
     }
 }
 

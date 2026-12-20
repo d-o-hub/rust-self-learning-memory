@@ -44,6 +44,23 @@ pub(super) fn successful_step(step_number: usize, tool: &str, action: &str) -> E
     step
 }
 
+pub(super) fn timeout_step(step_number: usize, tool: &str, action: &str) -> ExecutionStep {
+    let mut step = ExecutionStep::new(step_number, tool.to_string(), action.to_string());
+    step.result = Some(ExecutionResult::Timeout);
+    step.latency_ms = 5_000;
+    step.tokens_used = Some(10);
+    step
+}
+
+/// A step that never recorded a result: unknown evidence, not a failure.
+pub(super) fn unrecorded_step(step_number: usize, tool: &str, action: &str) -> ExecutionStep {
+    let mut step = ExecutionStep::new(step_number, tool.to_string(), action.to_string());
+    step.result = None;
+    step.latency_ms = 0;
+    step.tokens_used = None;
+    step
+}
+
 pub(super) fn successful_step_with_latency(
     step_number: usize,
     tool: &str,
@@ -75,4 +92,5 @@ mod generator;
 mod helpers;
 mod improvement_analyzer;
 mod insight_generator;
+mod step_evidence;
 mod success_analyzer;

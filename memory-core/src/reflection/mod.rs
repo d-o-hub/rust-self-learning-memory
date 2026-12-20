@@ -31,6 +31,7 @@
 mod helpers;
 mod improvement_analyzer;
 mod insight_generator;
+mod step_evidence;
 mod success_analyzer;
 
 #[cfg(test)]

@@ -160,3 +160,81 @@ fn test_generate_reflection_with_custom_max_items() {
     assert!(reflection.improvements.len() <= 2);
     assert!(reflection.insights.len() <= 2);
 }
+
+// ---------------------------------------------------------------------------
+// Public reflection path: evidence-based failure reporting (issue #1411)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_reflection_reports_totals_from_confirmed_evidence_only() {
+    let steps = vec![
+        failed_step(1, "tool", "action1", "Error"),
+        successful_step(2, "tool", "action2"),
+        failed_step(3, "tool", "action3", "Error"),
+        successful_step(4, "tool", "action4"),
+        failed_step(5, "tool", "action5", "Error"),
+    ];
+    let episode = create_test_episode(
+        "Alternating recovery",
+        TaskType::Testing,
+        steps,
+        Some(TaskOutcome::Success {
+            verdict: "Recovered".to_string(),
+            artifacts: vec![],
+        }),
+    );
+
+    let reflection = ReflectionGenerator::with_max_items(2).generate(&episode);
+
+    assert!(reflection.improvements.len() <= 2);
+    assert!(
+        reflection
+            .improvements
+            .iter()
+            .any(|item| item.contains("current: 3")),
+        "improvements = {:?}",
+        reflection.improvements
+    );
+    assert!(
+        !reflection
+            .improvements
+            .iter()
+            .any(|item| item.contains("consecutive failures")),
+        "improvements = {:?}",
+        reflection.improvements
+    );
+    // The recovery is recorded behaviour, so the successful steps stay visible.
+    assert!(
+        !reflection.successes.is_empty() || !reflection.insights.is_empty(),
+        "reflection = {reflection:?}"
+    );
+}
+
+#[test]
+fn test_reflection_ignores_steps_without_evidence() {
+    let mut steps = Vec::new();
+    for index in 1..=3 {
+        let mut step = ExecutionStep::new(index, "tool".to_string(), format!("action{index}"));
+        step.result = None;
+        steps.push(step);
+    }
+    let episode = create_test_episode(
+        "Unrecorded steps",
+        TaskType::Testing,
+        steps,
+        Some(TaskOutcome::Success {
+            verdict: "Outcome only".to_string(),
+            artifacts: vec![],
+        }),
+    );
+
+    let reflection = ReflectionGenerator::new().generate(&episode);
+    assert!(
+        !reflection
+            .improvements
+            .iter()
+            .any(|item| item.contains("failed execution steps")),
+        "improvements = {:?}",
+        reflection.improvements
+    );
+}

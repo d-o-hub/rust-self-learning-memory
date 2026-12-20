@@ -1,5 +1,6 @@
 //! Tests for memory-cli/src/commands/episode/core/search.rs.
 use super::*;
+use crate::output::Output;
 use do_memory_core::types::TaskContext;
 
 fn default_config() -> Config {
@@ -371,4 +372,88 @@ async fn search_json_emits_ordered_episode_ids() {
         emitted,
         vec![older.to_string().as_str(), newer.to_string().as_str()]
     );
+}
+
+// ---------------------------------------------------------------------------
+// Match totals vs the display limit (issue #1429)
+// ---------------------------------------------------------------------------
+
+async fn memory_with_descriptions(descriptions: &[&str]) -> SelfLearningMemory {
+    let memory = SelfLearningMemory::new();
+    for description in descriptions {
+        memory
+            .start_episode(
+                (*description).to_string(),
+                TaskContext::default(),
+                TaskType::Testing,
+            )
+            .await;
+    }
+    memory
+}
+
+async fn prepare_limited(memory: &SelfLearningMemory, limit: usize) -> EpisodeList {
+    prepare_search_results(
+        "review".to_string(),
+        limit,
+        false,
+        false,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Newest,
+        None,
+        Some(TaskType::Testing),
+        memory,
+        &default_config(),
+    )
+    .await
+    .expect("search pipeline succeeds")
+}
+
+#[tokio::test]
+async fn search_reports_matched_total_when_the_limit_truncates() {
+    let memory = memory_with_descriptions(&[
+        "review the release notes",
+        "review the coverage report",
+        "review the incident timeline",
+        "deploy the staging build",
+    ])
+    .await;
+
+    let limited = prepare_limited(&memory, 1).await;
+    assert_eq!(limited.episodes.len(), 1);
+    assert_eq!(limited.total_count, 3);
+
+    let widened = prepare_limited(&memory, 10).await;
+    assert_eq!(widened.episodes.len(), 3);
+    assert_eq!(widened.total_count, 3);
+}
+
+#[tokio::test]
+async fn search_reports_zero_when_nothing_matches() {
+    let memory = memory_with_descriptions(&["deploy the staging build"]).await;
+
+    let results = prepare_limited(&memory, 10).await;
+    assert_eq!(results.episodes.len(), 0);
+    assert_eq!(results.total_count, 0);
+}
+
+#[tokio::test]
+async fn search_human_output_separates_total_from_shown() {
+    let memory = memory_with_descriptions(&[
+        "review the release notes",
+        "review the coverage report",
+        "deploy the staging build",
+    ])
+    .await;
+
+    let results = prepare_limited(&memory, 1).await;
+    assert_eq!(results.total_count, 2);
+    assert_eq!(results.episodes.len(), 1);
+
+    let mut rendered = Vec::new();
+    results.write_human(&mut rendered).expect("human output");
+    let text = String::from_utf8(rendered).expect("utf-8");
+    assert!(text.contains("2 episodes (showing 1)"), "rendered = {text}");
 }

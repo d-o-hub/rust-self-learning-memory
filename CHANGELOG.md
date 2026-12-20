@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ### Fixed
+- `episode search` reports the number of matched episodes instead of the number shown (issue
+  #1429): the pipeline truncated to `--limit` before measuring, so `total_count` and the human
+  header both said "1 episode" for a query that matched fifty. The matched set is now counted
+  before the display limit — the same way `episode list` already reports it — and the semantic
+  path documents the total as the matched count within its `MAX_SEARCH_LIMIT` candidate pool.
 - Reflection failure analysis counts recorded evidence only (issue #1411): an `Error` or a
   `Timeout` is a confirmed failure, a `Success` is a success, and a step with no result is
   unknown rather than failed. Failure totals, problematic-tool selection and streak analysis

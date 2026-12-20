@@ -420,3 +420,94 @@ fn test_equal_tool_counts_pick_one_tool_deterministically() {
         "improvements = {first:?}"
     );
 }
+
+#[test]
+fn test_longer_streak_wins_over_a_shorter_one() {
+    let steps = vec![
+        failed_step(1, "tool_a", "a1", "Error"),
+        failed_step(2, "tool_a", "a2", "Error"),
+        failed_step(3, "tool_a", "a3", "Error"),
+        failed_step(4, "tool_b", "b1", "Error"),
+        failed_step(5, "tool_b", "b2", "Error"),
+        failed_step(6, "tool_b", "b3", "Error"),
+        failed_step(7, "tool_b", "b4", "Error"),
+    ];
+    let episode = create_test_episode(
+        "Two streaks",
+        TaskType::Testing,
+        steps,
+        Some(TaskOutcome::Failure {
+            reason: "Two streaks".to_string(),
+            error_details: None,
+        }),
+    );
+
+    let opportunities = improvement_analyzer::analyze_improvement_opportunities(&episode);
+    assert!(
+        opportunities
+            .iter()
+            .any(|item| item
+                == "Systematic issue with 'tool_b' - 4 consecutive failures (steps 4-7)"),
+        "opportunities = {opportunities:?}"
+    );
+}
+
+#[test]
+fn test_equal_streaks_prefer_the_larger_total() {
+    let steps = vec![
+        failed_step(1, "tool_a", "a1", "Error"),
+        failed_step(2, "tool_a", "a2", "Error"),
+        failed_step(3, "tool_a", "a3", "Error"),
+        successful_step(4, "tool_a", "a4"),
+        failed_step(5, "tool_a", "a5", "Error"),
+        failed_step(6, "tool_b", "b1", "Error"),
+        failed_step(7, "tool_b", "b2", "Error"),
+        failed_step(8, "tool_b", "b3", "Error"),
+    ];
+    let episode = create_test_episode(
+        "Equal streaks",
+        TaskType::Testing,
+        steps,
+        Some(TaskOutcome::Failure {
+            reason: "Equal streaks".to_string(),
+            error_details: None,
+        }),
+    );
+
+    let opportunities = improvement_analyzer::analyze_improvement_opportunities(&episode);
+    assert!(
+        opportunities.iter().any(|item| item
+            .contains("Systematic issue with 'tool_a' - 3 consecutive failures (steps 1-3)")),
+        "opportunities = {opportunities:?}"
+    );
+}
+
+#[test]
+fn test_equal_streaks_and_totals_prefer_the_first_tool_name() {
+    let steps = vec![
+        failed_step(1, "zeta_tool", "z1", "Error"),
+        failed_step(2, "zeta_tool", "z2", "Error"),
+        failed_step(3, "zeta_tool", "z3", "Error"),
+        failed_step(4, "alpha_tool", "a1", "Error"),
+        failed_step(5, "alpha_tool", "a2", "Error"),
+        failed_step(6, "alpha_tool", "a3", "Error"),
+    ];
+    let episode = create_test_episode(
+        "Full tie",
+        TaskType::Testing,
+        steps,
+        Some(TaskOutcome::Failure {
+            reason: "Full tie".to_string(),
+            error_details: None,
+        }),
+    );
+
+    let first = improvement_analyzer::analyze_improvement_opportunities(&episode);
+    let second = improvement_analyzer::analyze_improvement_opportunities(&episode);
+    assert_eq!(first, second);
+    assert!(
+        first.iter().any(|item| item
+            .contains("Systematic issue with 'alpha_tool' - 3 consecutive failures (steps 4-6)")),
+        "opportunities = {first:?}"
+    );
+}

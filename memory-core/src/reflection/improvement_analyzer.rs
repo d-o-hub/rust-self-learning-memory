@@ -198,7 +198,7 @@ fn analyze_error_root_causes(episode: &Episode) -> Option<String> {
         .max_by(|a, b| {
             a.longest_streak
                 .cmp(&b.longest_streak)
-                .then_with(|| b.total.cmp(&a.total))
+                .then_with(|| a.total.cmp(&b.total))
                 .then_with(|| b.tool.cmp(&a.tool))
         });
 

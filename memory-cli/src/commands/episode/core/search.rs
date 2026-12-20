@@ -219,8 +219,12 @@ async fn prepare_search_results(
     )
     .await?;
     sort_search_results(&mut episodes, sort);
-    episodes.truncate(limit);
+    // Count the matched set before the display limit: `list` reports the same
+    // way, and a limited search must still say how many episodes matched. On the
+    // semantic path the pool is already bounded by `MAX_SEARCH_LIMIT`, so this
+    // total is the matched count within that candidate pool, never an estimate.
     let total_count = episodes.len();
+    episodes.truncate(limit);
     let episode_summaries = build_episode_summaries(episodes);
     Ok(EpisodeList {
         episodes: episode_summaries,

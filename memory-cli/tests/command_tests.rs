@@ -83,6 +83,22 @@ fn test_pattern_effectiveness_command() {
         .success();
 }
 
+/// ADR-076 + issue #1430: `pattern effectiveness` enumerates the whole store,
+/// so a genuinely empty store keeps the human empty-result diagnostics instead
+/// of claiming it analyzed zero rows with no explanation.
+#[test]
+fn test_pattern_effectiveness_empty_human_diagnostics() {
+    let harness = CliHarness::new();
+
+    harness
+        .execute(["--format", "human", "pattern", "effectiveness"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No durable patterns found"))
+        .stdout(predicate::str::contains("episode complete"))
+        .stdout(predicate::str::contains("config show"));
+}
+
 #[test]
 fn test_logs_command() {
     let harness = CliHarness::new();

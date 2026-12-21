@@ -105,6 +105,7 @@ use std::path::PathBuf;
 mod bootstrap;
 mod commands;
 mod config;
+mod csv;
 mod errors;
 mod output;
 

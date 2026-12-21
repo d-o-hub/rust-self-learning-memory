@@ -34,7 +34,7 @@ jobs:
 
   commitlint:
     name: Commit Message Lint
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +67,7 @@ jobs:
 
   fast-gate:
     name: Quick PR Check (Format + Clippy)
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     # Format, clippy, and the ratchets only: doctests moved to their own job
     # after a cold-cache 25m run was cancelled by the timeout (2026-11-05).
     timeout-minutes: 25
@@ -121,7 +121,7 @@ jobs:
   # cannot time out the gate that every other job waits on.
   docs:
     name: Docs and doctests
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     timeout-minutes: 30
     permissions:
       contents: read
@@ -148,7 +148,7 @@ jobs:
   # Core testing - optimized for speed with proper timeouts
   test:
     name: Tests
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-4-vcpu
     needs: [fast-gate, commitlint]
     timeout-minutes: 30
     steps:
@@ -217,7 +217,7 @@ jobs:
   # compiled only with the `csm` feature, which no other job enables.
   csm-tests:
     name: CSM Feature Tests
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-4-vcpu
     needs: [fast-gate, commitlint]
     timeout-minutes: 30
     steps:
@@ -259,7 +259,7 @@ jobs:
   # MCP builds - simplified with timeout protection
   mcp-build:
     name: MCP Build
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-4-vcpu
     needs: [fast-gate, commitlint]
     timeout-minutes: 30
     steps:
@@ -311,14 +311,21 @@ jobs:
 
   # Multi-platform testing - simplified matrix
   multi-platform:
-    name: Multi-Platform Test
+    # The display name keeps the historical `(<os>)` suffix: the ruleset requires
+    # `Multi-Platform Test (ubuntu-latest)` / `(macos-latest)`, and the runner
+    # label is now the Avrea one.
+    name: Multi-Platform Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     needs: [fast-gate, commitlint]
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: avrea-ubuntu-latest-4-vcpu
+            name: ubuntu-latest
+          - os: avrea-macos-latest-8-vcpu
+            name: macos-latest
     steps:
       - name: Maximize build space
         if: runner.os == 'Linux'
@@ -335,17 +342,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Nix
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         uses: ./.github/actions/setup-nix
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          job-name: ci-multi-platform-${{ matrix.os }}
+          job-name: ci-multi-platform-${{ matrix.name }}
           install-nextest: "true"
           save-cache: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
 
-      - name: Run tests on ${{ matrix.os }}
+      - name: Run tests on ${{ matrix.name }}
         # Layer the limits from innermost to outermost. nextest's
         # `global-timeout` (35m, .config/nextest.toml) kills the run and its test
         # process groups; this step's timeout makes the runner kill the step; the
@@ -357,7 +364,7 @@ jobs:
         run: |
           # Outer wrapper (38m) is a backstop for hangs outside nextest's run
           # (network/compile); `-k` forces SIGKILL if SIGTERM is ignored.
-          if [ "${{ matrix.os }}" == "ubuntu-latest" ]; then
+          if [ "${{ runner.os }}" == "Linux" ]; then
             if command -v timeout >/dev/null 2>&1; then
               timeout -k 30s 2280s nix develop --command cargo nextest run --profile ci --workspace --exclude do-memory-benches --exclude do-memory-examples --exclude do-memory-test-utils
             else
@@ -380,7 +387,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nextest-junit-multi-platform-${{ matrix.os }}
+          name: nextest-junit-multi-platform-${{ matrix.name }}
           path: ${{ env.CARGO_TARGET_DIR }}/nextest/ci/junit.xml
           if-no-files-found: warn
           retention-days: 7
@@ -390,7 +397,7 @@ jobs:
   # Coverage is collected separately in coverage.yml workflow
   quality-gates:
     name: Quality Gates
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-4-vcpu
     permissions:
       contents: read
       id-token: write      # Required for Codecov OIDC authentication
@@ -477,7 +484,7 @@ jobs:
   # Semver compatibility check - prevents accidental breaking changes
   semver-check:
     name: Semver Check
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     timeout-minutes: 30  # Increased from 15 - workspace rustdoc builds are slow
     steps:
       - name: Maximize build space
@@ -532,7 +539,7 @@ jobs:
   # WASM compile check - ensures memory-core compiles for wasm32 targets
   wasm-check:
     name: WASM Compile Check
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     timeout-minutes: 15
     steps:
       - name: Maximize build space
@@ -575,7 +582,7 @@ jobs:
   # reports the skipped result as a failure instead of a warning.
   required:
     name: CI / Required
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-latest-2-vcpu
     needs: [fast-gate, commitlint, docs, test, csm-tests, mcp-build, multi-platform, quality-gates]
     if: always()
     timeout-minutes: 10

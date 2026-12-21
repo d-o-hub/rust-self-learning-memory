@@ -1,12 +1,36 @@
 ---
 name: Setup Nix
-description: "Centralized Nix setup for CI: installs Nix and configures Magic Nix Cache."
+description: "Centralized Nix setup for CI: installs Nix and routes builds through the Avrea Nix cache."
 
 runs:
   using: "composite"
   steps:
+    # Avrea runners point Nix at their colocated binary cache through NIX_CONFIG,
+    # so the installer needs no cache settings to *read* it. The post-build hook
+    # pushes what this job builds, which is what later runs substitute
+    # (docs.avrea.com/cache/build-cache/nix). A failed upload warns; it never
+    # fails the build.
+    - name: Install the Avrea Nix cache push hook
+      shell: bash
+      run: |
+        sudo tee /usr/local/bin/avrea-nix-push > /dev/null <<'HOOK'
+        #!/bin/sh
+        set -f
+        export IFS=' '
+        /nix/var/nix/profiles/default/bin/nix copy \
+          --to 'http://cache.avrea.com:8290/nix-build/cache?compression=zstd' $OUT_PATHS \
+          || echo "Avrea cache: push failed for $OUT_PATHS" >&2
+        HOOK
+        sudo chmod 755 /usr/local/bin/avrea-nix-push
+
     - name: Install Nix
       uses: DeterminateSystems/nix-installer-action@ab6bcb2d5af0e904d04aea750e2089e9dc4cbfdd  # v13
+      with:
+        extra-conf: |
+          post-build-hook = /usr/local/bin/avrea-nix-push
 
-    - name: Magic Nix Cache
-      uses: DeterminateSystems/magic-nix-cache-action@b46e247b898aa56e6d2d2e728dc6df6c84fdb738  # v7
+    # Magic Nix Cache is deliberately not installed: it keys off the GitHub
+    # Actions cache and FlakeHub, and its FlakeHub initialisation exited 100
+    # ("Unable to authenticate to FlakeHub", token file /nix/var/determinate/token)
+    # in CI. Avrea serves both the Actions cache and the Nix binary cache from
+    # storage beside the runner, so the action is redundant here.

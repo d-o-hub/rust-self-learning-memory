@@ -1,0 +1,8 @@
+# actionlint only knows GitHub's hosted runner labels (docs.avrea.com/runners).
+# Register the Avrea labels this repository runs on so `actionlint` does not
+# report them as unknown.
+self-hosted-runner:
+  labels:
+    - avrea-ubuntu-latest-2-vcpu
+    - avrea-ubuntu-latest-4-vcpu
+    - avrea-macos-latest-8-vcpu

@@ -1,11 +1,56 @@
 //! Logs command implementations.
 
+use do_memory_core::Episode;
 use tokio::fs;
 
 use crate::config::Config;
+use crate::csv::write_record;
 use crate::output::OutputFormat;
 
 use super::types::*;
+
+/// Column order of a CSV log export; the header and every record share it.
+const CSV_HEADER: [&str; 4] = ["episode_id", "task_description", "steps", "outcome"];
+
+/// Render an episode export in the requested format.
+///
+/// Split out of [`export_logs`] so the exact bytes of each format are
+/// unit-testable without touching storage or the file system.
+pub fn render_export(episodes: &[Episode], export_format: &ExportFormat) -> anyhow::Result<String> {
+    Ok(match export_format {
+        ExportFormat::Json => serde_json::to_string_pretty(episodes)?,
+        ExportFormat::Csv => render_csv(episodes),
+        ExportFormat::Txt => render_txt(episodes),
+    })
+}
+
+/// One RFC 4180 encoded record per episode behind the shared header.
+fn render_csv(episodes: &[Episode]) -> String {
+    let mut csv = String::new();
+    write_record(&mut csv, &CSV_HEADER);
+    for ep in episodes {
+        let episode_id = ep.episode_id.to_string();
+        let steps = ep.steps.len().to_string();
+        let outcome = format!("{:?}", ep.outcome);
+        write_record(
+            &mut csv,
+            &[&episode_id, &ep.task_description, &steps, &outcome],
+        );
+    }
+    csv
+}
+
+/// Plain-text export: one `field: value` block per episode.
+fn render_txt(episodes: &[Episode]) -> String {
+    let mut txt = String::new();
+    for ep in episodes {
+        txt.push_str(&format!("Episode: {}\n", ep.episode_id));
+        txt.push_str(&format!("Task: {}\n", ep.task_description));
+        txt.push_str(&format!("Steps: {}\n", ep.steps.len()));
+        txt.push_str("---\n");
+    }
+    txt
+}
 
 // Command implementations
 pub async fn analyze_logs(
@@ -120,33 +165,7 @@ pub async fn export_logs(
         Vec::new()
     };
 
-    let content = match export_format {
-        ExportFormat::Json => serde_json::to_string_pretty(&episodes)?,
-        ExportFormat::Csv => {
-            let mut csv = String::new();
-            csv.push_str("episode_id,task_description,steps,outcome\n");
-            for ep in &episodes {
-                csv.push_str(&format!(
-                    "{},{},{},{:?}\n",
-                    ep.episode_id,
-                    ep.task_description,
-                    ep.steps.len(),
-                    ep.outcome
-                ));
-            }
-            csv
-        }
-        ExportFormat::Txt => {
-            let mut txt = String::new();
-            for ep in &episodes {
-                txt.push_str(&format!("Episode: {}\n", ep.episode_id));
-                txt.push_str(&format!("Task: {}\n", ep.task_description));
-                txt.push_str(&format!("Steps: {}\n", ep.steps.len()));
-                txt.push_str("---\n");
-            }
-            txt
-        }
-    };
+    let content = render_export(&episodes, &export_format)?;
 
     if let Some(parent) = path.parent() {
         if !parent.exists() {
@@ -218,3 +237,7 @@ pub async fn logs_stats(
     format.print_output(&stats)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;

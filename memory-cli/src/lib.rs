@@ -115,6 +115,7 @@
 
 pub mod commands;
 pub mod config;
+pub mod csv;
 pub mod errors;
 pub mod output;
 pub mod test_utils;

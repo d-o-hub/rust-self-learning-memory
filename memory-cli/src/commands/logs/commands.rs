@@ -143,6 +143,36 @@ pub async fn search_logs(
     Ok(())
 }
 
+/// Describe the export a dry run would perform without touching the file system.
+///
+/// Returns the message printed for the preview so the wording is unit-testable
+/// (issue #1415).
+pub fn preview_export(
+    path: &std::path::Path,
+    export_format: &ExportFormat,
+    records: usize,
+    bytes: usize,
+) -> String {
+    let action = if path.exists() { "overwrite" } else { "create" };
+    format!(
+        "DRY RUN: would {} {} ({} records, {} bytes, {})",
+        action,
+        path.display(),
+        records,
+        bytes,
+        export_format_name(export_format)
+    )
+}
+
+/// Lower-case label of an export format, matching the CLI flag values.
+fn export_format_name(export_format: &ExportFormat) -> &'static str {
+    match export_format {
+        ExportFormat::Json => "json",
+        ExportFormat::Csv => "csv",
+        ExportFormat::Txt => "txt",
+    }
+}
+
 #[expect(clippy::too_many_arguments)]
 pub async fn export_logs(
     memory: &do_memory_core::SelfLearningMemory,
@@ -152,7 +182,7 @@ pub async fn export_logs(
     export_format: ExportFormat,
     since: String,
     _filter: Option<String>,
-    _dry_run: bool,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     let episodes = if let Some(turso) = memory.turso_storage() {
         turso
@@ -166,6 +196,14 @@ pub async fn export_logs(
     };
 
     let content = render_export(&episodes, &export_format)?;
+
+    if dry_run {
+        println!(
+            "{}",
+            preview_export(&path, &export_format, episodes.len(), content.len())
+        );
+        return Ok(());
+    }
 
     if let Some(parent) = path.parent() {
         if !parent.exists() {

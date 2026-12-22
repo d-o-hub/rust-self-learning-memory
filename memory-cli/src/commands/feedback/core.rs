@@ -164,12 +164,14 @@ async fn record_session(
     let episode_uuid =
         Uuid::parse_str(&episode_id).map_err(|e| anyhow!("Invalid episode ID: {}", e))?;
     let playbook_uuids = parse_uuid_list("--playbooks", &playbooks)?;
+    // The preview reports the accepted count, never the ids themselves.
+    let accepted_playbooks = playbook_uuids.len();
 
     if dry_run {
         println!(
             "Would record recommendation session with {} patterns and {} playbooks",
             patterns.len(),
-            playbook_uuids.len()
+            accepted_playbooks
         );
         return Ok(());
     }
@@ -192,7 +194,7 @@ async fn record_session(
         session_id: session_id.to_string(),
         episode_id,
         patterns_recommended: patterns.len(),
-        playbooks_recommended: playbook_uuids.len(),
+        playbooks_recommended: accepted_playbooks,
         receipt,
     };
 
@@ -216,12 +218,14 @@ async fn record_feedback(
     let session_uuid =
         Uuid::parse_str(&session_id).map_err(|e| anyhow!("Invalid session ID: {}", e))?;
     let consulted_uuids = parse_uuid_list("--consulted", &consulted_episodes)?;
+    // The preview reports the accepted count, never the ids themselves.
+    let accepted_consulted = consulted_uuids.len();
 
     if dry_run {
         println!(
             "Would record feedback with {} applied patterns and {} consulted episodes",
             applied_patterns.len(),
-            consulted_uuids.len()
+            accepted_consulted
         );
         return Ok(());
     }
@@ -269,7 +273,7 @@ async fn record_feedback(
         success: receipt.is_durable(),
         session_id,
         patterns_applied: applied_patterns.len(),
-        episodes_consulted: consulted_uuids.len(),
+        episodes_consulted: accepted_consulted,
         receipt,
     };
 

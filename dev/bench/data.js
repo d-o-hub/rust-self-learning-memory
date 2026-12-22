@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797940531116,
+  "lastUpdate": 1797953237733,
   "repoUrl": "https://github.com/d-o-hub/rust-self-learning-memory",
   "entries": {
     "Rust Benchmarks": [
@@ -194633,6 +194633,858 @@ window.BENCHMARK_DATA = {
             "name": "vector_storage",
             "value": 56742.58,
             "range": "± 659.45",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "242170972+d-o-hub@users.noreply.github.com",
+            "name": "d.o.",
+            "username": "d-o-hub"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "77ebc216dec1532118b67ec83152272ea1c6a08a",
+          "message": "fix(cli): reject invalid episode date filters instead of ignoring them (#1465)\n\n`--since`/`--until` were parsed with `.ok()`, which turned a malformed value into\n\"no bound\": `episode list --since not-a-date` returned every episode while\n`applied_filters` still echoed the string as if the filter had been applied, so\na typo silently widened the report. A reversed range was accepted as well and\nintersected to an empty success.\n\n`parse_date_bound` parses each supplied bound and fails with the flag, the value\nand the accepted RFC 3339 spellings; `validate_date_range` rejects `--since`\nlater than `--until`. Omitted bounds stay unbounded and both ends remain\ninclusive. The flag help now documents RFC 3339 with concrete examples instead\nof \"ISO 8601\", and `value_name = \"RFC3339\"` makes the accepted shape visible in\n`--help`.\n\nTests (memory-cli/src/commands/episode/core/list_tests.rs): malformed `--since`\nand `--until` are reported independently and name the flag, value and syntax; a\nreversed range is an error; `Z` and `+01:00` spellings of one instant select the\nsame episodes; bounds are inclusive at both ends; an omitted `--until` leaves\nthe upper side unbounded.\n\nCloses #1428",
+          "timestamp": "2026-12-22T15:15:59+01:00",
+          "tree_id": "204fd194e0fb14ab6ca2904c2fea48235f3dc2df",
+          "url": "https://github.com/d-o-hub/rust-self-learning-memory/commit/77ebc216dec1532118b67ec83152272ea1c6a08a"
+        },
+        "date": 1797953236991,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "bulk_episode_operations_10",
+            "value": 40164148.18,
+            "range": "± 1153564.67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "bulk_episode_operations_100",
+            "value": 482310447.6,
+            "range": "± 8220106.63",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "bulk_episode_operations_50",
+            "value": 232124438.07,
+            "range": "± 3844734.26",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "bulk_pattern_extraction_100",
+            "value": 483253141.45,
+            "range": "± 9621628.2",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "bulk_pattern_extraction_20",
+            "value": 87188326.03,
+            "range": "± 1756009.02",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "bulk_pattern_extraction_5",
+            "value": 19837097.26,
+            "range": "± 707142.95",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_basic_cache_hit",
+            "value": 136.88,
+            "range": "± 3.57",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_basic_cache_miss",
+            "value": 232.26,
+            "range": "± 895.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_clear_1000_entries",
+            "value": 1569322238.8,
+            "range": "± 78499946.9",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_clear_100_entries",
+            "value": 177396404.2,
+            "range": "± 18625631.26",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_creation_disabled",
+            "value": 18019599.18,
+            "range": "± 567891.65",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_creation_large_10000",
+            "value": 18891513.06,
+            "range": "± 1852993.89",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_creation_medium_1000",
+            "value": 18047404,
+            "range": "± 1086892.22",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_creation_small_100",
+            "value": 17964718.34,
+            "range": "± 439321.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_episode_retrieval_cached",
+            "value": 2801.99,
+            "range": "± 24.18",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_episode_retrieval_uncached",
+            "value": 3292442.75,
+            "range": "± 44798.98",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_eviction",
+            "value": 485.31,
+            "range": "± 75.3",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_1",
+            "value": 155.2,
+            "range": "± 12.08",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_10",
+            "value": 241.68,
+            "range": "± 8",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_20",
+            "value": 338.08,
+            "range": "± 7.37",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_5",
+            "value": 188.56,
+            "range": "± 4.78",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_10",
+            "value": 2852.97,
+            "range": "± 59.48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_100",
+            "value": 34899.36,
+            "range": "± 679.03",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_200",
+            "value": 68463169.49,
+            "range": "± 714626.62",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_50",
+            "value": 15961.7,
+            "range": "± 382.98",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_multiple_accesses",
+            "value": 108364869.7,
+            "range": "± 4022736.12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_hit_rate_single_access",
+            "value": 114131211.68,
+            "range": "± 13935195.48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_invalidation_10",
+            "value": 3185.5,
+            "range": "± 94.43",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_invalidation_100",
+            "value": 35006.49,
+            "range": "± 798.1",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_invalidation_1000",
+            "value": 365070.57,
+            "range": "± 7795.54",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_invalidation_5000",
+            "value": 1842093.83,
+            "range": "± 95952.44",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_miss",
+            "value": 151.82,
+            "range": "± 3.7",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_miss_vs_hit_first_access_miss",
+            "value": 20679686.04,
+            "range": "± 1767469.32",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_miss_vs_hit_subsequent_access_hit",
+            "value": 20605385.07,
+            "range": "± 1363338.69",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_multi_conn_100_connections",
+            "value": 8894.47,
+            "range": "± 232.83",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_multi_conn_10_connections",
+            "value": 855.66,
+            "range": "± 20.86",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_put_1",
+            "value": 287.77,
+            "range": "± 19.36",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_put_10",
+            "value": 354.44,
+            "range": "± 24.05",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_put_20",
+            "value": 474.43,
+            "range": "± 41.47",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_put_5",
+            "value": 316.29,
+            "range": "± 19.15",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "cache_stats_stats_calculation",
+            "value": 204899082.04,
+            "range": "± 4166862.03",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_check_efficiency_100",
+            "value": 46.98,
+            "range": "± 0.54",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_check_efficiency_1000",
+            "value": 46.85,
+            "range": "± 0.61",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_check_efficiency_500",
+            "value": 46.88,
+            "range": "± 1.29",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_check_efficiency_5000",
+            "value": 46.49,
+            "range": "± 0.5",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_1000episodes_LRU",
+            "value": 1878.36,
+            "range": "± 72.09",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_1000episodes_RelevanceWeighted",
+            "value": 56432.93,
+            "range": "± 1667.98",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_100episodes_LRU",
+            "value": 205.52,
+            "range": "± 2.86",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_100episodes_RelevanceWeighted",
+            "value": 5728.81,
+            "range": "± 220.16",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_500episodes_LRU",
+            "value": 943.4,
+            "range": "± 26.3",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "capacity_enforcement_overhead_500episodes_RelevanceWeighted",
+            "value": 28323.34,
+            "range": "± 649.99",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "combined_premem_genesis_overhead_baseline_no_phase2",
+            "value": 8852565.43,
+            "range": "± 1653787.88",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "combined_premem_genesis_overhead_genesis_only_summarization",
+            "value": 8174500.57,
+            "range": "± 552751.11",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_with_compression_1",
+            "value": 7.75,
+            "range": "± 1.97",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_with_compression_10",
+            "value": 7.79,
+            "range": "± 1.98",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_with_compression_100",
+            "value": 7.97,
+            "range": "± 2.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_with_compression_5",
+            "value": 7.82,
+            "range": "± 2.01",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_with_compression_50",
+            "value": 7.97,
+            "range": "± 2.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_without_compression_1",
+            "value": 0.24,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_without_compression_10",
+            "value": 0.25,
+            "range": "± 0.01",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_without_compression_100",
+            "value": 0.25,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_without_compression_5",
+            "value": 0.25,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compression_overhead_without_compression_50",
+            "value": 0.25,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_access_4_threads",
+            "value": 90805.03,
+            "range": "± 2792.67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_access_concurrent_10",
+            "value": 19072.37,
+            "range": "± 793.2",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_access_concurrent_20",
+            "value": 16077.5,
+            "range": "± 1074.29",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_access_concurrent_5",
+            "value": 18494.62,
+            "range": "± 1057.2",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations",
+            "value": 48273.44,
+            "range": "± 1708.69",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_mostly_concurrency_16_read_mostly@16",
+            "value": 6343852237.8,
+            "range": "± 46164843.42",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_mostly_concurrency_1_read_mostly@1",
+            "value": 5731679062.2,
+            "range": "± 37080942.34",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_mostly_concurrency_4_read_mostly@4",
+            "value": 5916545321,
+            "range": "± 26788905.87",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_mostly_concurrency_8_read_mostly@8",
+            "value": 6010533941.4,
+            "range": "± 41191123.28",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_only_concurrency_1_read_only@1",
+            "value": 5709570032.4,
+            "range": "± 71951103.48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_only_concurrency_4_read_only@4",
+            "value": 5688976012.7,
+            "range": "± 30585698.88",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_read_only_concurrency_8_read_only@8",
+            "value": 5705143404.8,
+            "range": "± 34745356.35",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_update_heavy_concurrency_16_update_heavy@16",
+            "value": 10820682515.2,
+            "range": "± 102866544.31",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_update_heavy_concurrency_1_update_heavy@1",
+            "value": 6025617501.7,
+            "range": "± 41645881.1",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_update_heavy_concurrency_4_update_heavy@4",
+            "value": 7005771489.5,
+            "range": "± 34238017.18",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "concurrent_operations_update_heavy_concurrency_8_update_heavy@8",
+            "value": 8233704375.6,
+            "range": "± 36747063.54",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "connection_overhead_basic_pool",
+            "value": 22505.17,
+            "range": "± 258.8",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "connection_overhead_keepalive_pool",
+            "value": 23129.66,
+            "range": "± 387.36",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "data_filtering",
+            "value": 398624.08,
+            "range": "± 25588.56",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "domain_invalidation_latency_100",
+            "value": 28604.02,
+            "range": "± 58638.65",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "domain_invalidation_latency_300",
+            "value": 64598.16,
+            "range": "± 41193.28",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "domain_invalidation_latency_600",
+            "value": 142501.14,
+            "range": "± 76004.66",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "domain_invalidation_latency_900",
+            "value": 166389.36,
+            "range": "± 70218.53",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_creation_1",
+            "value": 4913667.51,
+            "range": "± 680100.12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_creation_10",
+            "value": 9337274.48,
+            "range": "± 889938.84",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_creation_100",
+            "value": 63299775.44,
+            "range": "± 5831964.27",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_creation_50",
+            "value": 31134439.09,
+            "range": "± 3957012.03",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_retrieval_cached_100_100_episodes",
+            "value": 204463767.63,
+            "range": "± 12232067.47",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_retrieval_cached_10_episodes",
+            "value": 37851059.69,
+            "range": "± 3409996.58",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_retrieval_cached_50_50_episodes",
+            "value": 111489910.42,
+            "range": "± 5932759.17",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_retrieval_uncached_100_episodes",
+            "value": 206364140.77,
+            "range": "± 7170381.49",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "episode_write_10_episodes",
+            "value": 33366195.7,
+            "range": "± 1782241.05",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_LRU_100",
+            "value": 241.12,
+            "range": "± 3.7",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_LRU_1000",
+            "value": 1909.59,
+            "range": "± 23.82",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_LRU_500",
+            "value": 1006.58,
+            "range": "± 105.61",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_RelevanceWeighted_100",
+            "value": 5861.12,
+            "range": "± 73.88",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_RelevanceWeighted_1000",
+            "value": 57766.74,
+            "range": "± 749.67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eviction_algorithm_performance_RelevanceWeighted_500",
+            "value": 28888.52,
+            "range": "± 448.1",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "hashmap_storage",
+            "value": 18457.64,
+            "range": "± 766.41",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "heuristic_retrieval_cached_50_heuristics",
+            "value": 102546923.57,
+            "range": "± 6357982.88",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "invalidation_comparison_invalidate_all_300_entries",
+            "value": 57397.58,
+            "range": "± 32414.55",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "invalidation_comparison_invalidate_domain_100_entries",
+            "value": 46283.24,
+            "range": "± 11786.99",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "metrics_collection",
+            "value": 10.16,
+            "range": "± 0.12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "pattern_retrieval_cached_50_patterns",
+            "value": 102613245.62,
+            "range": "± 2089600.95",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "phase3_retrieval_accuracy_hierarchical_retrieval_10",
+            "value": 1042,
+            "range": "± 9.5",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "phase3_retrieval_accuracy_hierarchical_retrieval_20",
+            "value": 1039.32,
+            "range": "± 10.58",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "phase3_retrieval_accuracy_hierarchical_retrieval_5",
+            "value": 916.72,
+            "range": "± 16.84",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "put_overhead_with_domain",
+            "value": 547.18,
+            "range": "± 45.23",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "put_overhead_without_domain",
+            "value": 445.96,
+            "range": "± 27.69",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "redb_episode_retrieval",
+            "value": 4756774.22,
+            "range": "± 1646976.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "redb_storage_init",
+            "value": 2451825.51,
+            "range": "± 409695.63",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "regex_pattern_matching",
+            "value": 12380.28,
+            "range": "± 206.08",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "retrieval_accuracy_metrics_accuracy_web_api_query",
+            "value": 1011.24,
+            "range": "± 11.47",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "step_logging_1",
+            "value": 4867194.38,
+            "range": "± 184078.67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "step_logging_10",
+            "value": 5024275.84,
+            "range": "± 652338.77",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "step_logging_25",
+            "value": 4792414.52,
+            "range": "± 210834.7",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "step_logging_5",
+            "value": 4831113.65,
+            "range": "± 288281.43",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_compression_ratio_20",
+            "value": 18016.14,
+            "range": "± 268.35",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_compression_ratio_5",
+            "value": 8232.5,
+            "range": "± 291.33",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_compression_ratio_50",
+            "value": 39568.1,
+            "range": "± 717.22",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_with_compression_10",
+            "value": 1584664.56,
+            "range": "± 158923.05",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_with_compression_5",
+            "value": 1635081.89,
+            "range": "± 198441.73",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_with_compression_50",
+            "value": 1494695.5,
+            "range": "± 69229.26",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_without_compression_10",
+            "value": 1727285.42,
+            "range": "± 485828.05",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_without_compression_5",
+            "value": 1573132.09,
+            "range": "± 122619.06",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "storage_operations_without_compression_50",
+            "value": 1544996.66,
+            "range": "± 88715.95",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "summary_generation_time_20",
+            "value": 5370.84,
+            "range": "± 138.25",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "summary_generation_time_5",
+            "value": 3409.24,
+            "range": "± 47.38",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "summary_generation_time_50",
+            "value": 9643.72,
+            "range": "± 199.64",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "summary_key_concept_extraction_5",
+            "value": 1956.32,
+            "range": "± 82.61",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text_analysis_by_size_1000",
+            "value": 1937.72,
+            "range": "± 61.05",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text_analysis_by_size_10000",
+            "value": 15580.49,
+            "range": "± 605.64",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "text_analysis_by_size_100000",
+            "value": 153435.73,
+            "range": "± 2711.19",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "turso_with_cache_default_cache",
+            "value": 152057.9,
+            "range": "± 8503.69",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "vector_storage",
+            "value": 35600.8,
+            "range": "± 2351.19",
             "unit": "ns/iter"
           }
         ]

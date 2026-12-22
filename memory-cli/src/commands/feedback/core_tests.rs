@@ -145,13 +145,16 @@ fn record_feedback_result_serializes_receipt_field() {
 // ── UUID validation (issue #1433) ─────────────────────────────────────
 
 #[test]
-fn parse_uuid_list_names_the_option_and_offending_value() {
+fn parse_uuid_list_names_the_option_and_entry_position() {
     let err = parse_uuid_list("--playbooks", &["not-a-uuid".to_string()])
         .expect_err("a malformed id must fail");
     let text = err.to_string();
-    assert!(text.contains("--playbooks"), "got: {text}");
-    assert!(text.contains("not-a-uuid"), "got: {text}");
-    assert!(text.contains("UUID"), "got: {text}");
+    assert!(text.contains("Invalid --playbooks entry #1"), "got: {text}");
+    assert!(text.contains("10 character(s)"), "got: {text}");
+    assert!(
+        !text.contains("not-a-uuid"),
+        "the raw value must not be echoed: {text}"
+    );
 }
 
 #[test]
@@ -168,7 +171,7 @@ fn parse_uuid_list_rejects_a_mixed_list_instead_of_dropping_the_bad_id() {
     let good = Uuid::new_v4();
     let err = parse_uuid_list("--playbooks", &[good.to_string(), "bad".to_string()])
         .expect_err("one bad id fails the whole list");
-    assert!(err.to_string().contains("bad"), "got: {err}");
+    assert!(err.to_string().contains("entry #2"), "got: {err}");
 }
 
 #[tokio::test]
@@ -209,7 +212,7 @@ async fn invalid_playbooks_fail_the_dry_run_preview_too() {
     .await
     .expect_err("the preview validates every id");
 
-    assert!(err.to_string().contains("bad"), "got: {err}");
+    assert!(err.to_string().contains("entry #2"), "got: {err}");
     assert_eq!(memory.get_recommendation_stats().await.total_sessions, 0);
 }
 

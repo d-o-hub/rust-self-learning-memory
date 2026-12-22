@@ -21,10 +21,20 @@ use uuid::Uuid;
 /// persisted.
 fn parse_uuid_list(option: &str, ids: &[String]) -> Result<Vec<Uuid>> {
     ids.iter()
-        .map(|raw| {
+        .enumerate()
+        .map(|(index, raw)| {
             let trimmed = raw.trim();
-            Uuid::parse_str(trimmed)
-                .map_err(|e| anyhow!("Invalid {option} id '{trimmed}': expected a UUID ({e})"))
+            // The offending value is deliberately not echoed: it is operator
+            // input, and echoing it is reported as cleartext logging. The
+            // 1-based position plus the length identifies the entry uniquely.
+            Uuid::parse_str(trimmed).map_err(|e| {
+                anyhow!(
+                    "Invalid {option} entry #{} ({} character(s)): {}",
+                    index + 1,
+                    trimmed.chars().count(),
+                    e
+                )
+            })
         })
         .collect()
 }

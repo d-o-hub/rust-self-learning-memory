@@ -174,14 +174,14 @@ async fn record_session(
     let episode_uuid =
         Uuid::parse_str(&episode_id).map_err(|e| anyhow!("Invalid episode ID: {}", e))?;
     let playbook_uuids = parse_uuid_list("--playbooks", &playbooks)?;
-    // The preview reports the accepted count, never the ids themselves.
+    // Parsing is all-or-nothing, so the accepted count equals the input count.
     let accepted_playbooks = playbook_uuids.len();
 
     if dry_run {
         println!(
             "Would record recommendation session with {} patterns and {} playbooks",
             patterns.len(),
-            accepted_playbooks
+            playbooks.len()
         );
         return Ok(());
     }
@@ -228,14 +228,14 @@ async fn record_feedback(
     let session_uuid =
         Uuid::parse_str(&session_id).map_err(|e| anyhow!("Invalid session ID: {}", e))?;
     let consulted_uuids = parse_uuid_list("--consulted", &consulted_episodes)?;
-    // The preview reports the accepted count, never the ids themselves.
+    // Parsing is all-or-nothing, so the accepted count equals the input count.
     let accepted_consulted = consulted_uuids.len();
 
     if dry_run {
         println!(
             "Would record feedback with {} applied patterns and {} consulted episodes",
             applied_patterns.len(),
-            accepted_consulted
+            consulted_episodes.len()
         );
         return Ok(());
     }

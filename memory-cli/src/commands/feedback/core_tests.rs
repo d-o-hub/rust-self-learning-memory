@@ -275,3 +275,55 @@ async fn invalid_consulted_ids_persist_no_feedback() {
         "a rejected list must not record feedback"
     );
 }
+
+#[tokio::test]
+async fn valid_consulted_ids_preview_then_record_feedback() {
+    let memory = SelfLearningMemory::new();
+    // Feedback must reference a resolved session, so register one directly.
+    let session_id = Uuid::new_v4();
+    memory
+        .record_recommendation_session_checked(RecommendationSession {
+            session_id,
+            episode_id: Uuid::new_v4(),
+            timestamp: chrono::Utc::now(),
+            recommended_pattern_ids: vec![],
+            recommended_playbook_ids: vec![],
+        })
+        .await;
+
+    let consulted = vec![Uuid::new_v4().to_string(), Uuid::new_v4().to_string()];
+
+    record_feedback(
+        session_id.to_string(),
+        vec![],
+        consulted.clone(),
+        "success".to_string(),
+        "done".to_string(),
+        Some(0.9),
+        &memory,
+        OutputFormat::Human,
+        true,
+    )
+    .await
+    .expect("a valid preview succeeds");
+    assert_eq!(
+        memory.get_recommendation_stats().await.total_feedback,
+        0,
+        "a preview records nothing"
+    );
+
+    record_feedback(
+        session_id.to_string(),
+        vec![],
+        consulted,
+        "success".to_string(),
+        "done".to_string(),
+        Some(0.9),
+        &memory,
+        OutputFormat::Human,
+        false,
+    )
+    .await
+    .expect("a valid record succeeds");
+    assert_eq!(memory.get_recommendation_stats().await.total_feedback, 1);
+}

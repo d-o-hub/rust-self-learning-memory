@@ -208,3 +208,172 @@ async fn list_json_emits_ordered_ids_for_tag_filter() {
         vec![older.to_string().as_str(), newer.to_string().as_str()]
     );
 }
+
+async fn seed_outcome_episode(
+    memory: &SelfLearningMemory,
+    description: &str,
+    outcome: do_memory_core::TaskOutcome,
+    start: chrono::DateTime<chrono::Utc>,
+) -> uuid::Uuid {
+    let mut episode = do_memory_core::Episode::new(
+        description.to_string(),
+        do_memory_core::types::TaskContext::default(),
+        do_memory_core::types::TaskType::Testing,
+    );
+    episode.start_time = start;
+    episode.outcome = Some(outcome);
+    memory.update_episode_full(&episode).await.unwrap();
+    episode.episode_id
+}
+
+#[tokio::test]
+async fn outcome_filter_matches_by_variant_not_payload_text() {
+    use do_memory_core::TaskOutcome as Core;
+
+    let memory = SelfLearningMemory::new();
+    let now = chrono::Utc::now();
+
+    // Every payload mentions the *opposite* vocabulary on purpose.
+    let success = seed_outcome_episode(
+        &memory,
+        "success whose verdict says failure",
+        Core::Success {
+            verdict: "failure was avoided".to_string(),
+            artifacts: vec![],
+        },
+        now,
+    )
+    .await;
+    let partial = seed_outcome_episode(
+        &memory,
+        "partial whose verdict says success",
+        Core::PartialSuccess {
+            verdict: "success so far".to_string(),
+            completed: vec![],
+            failed: vec![],
+        },
+        now,
+    )
+    .await;
+    let failure = seed_outcome_episode(
+        &memory,
+        "failure whose reason says success",
+        Core::Failure {
+            reason: "never reached success".to_string(),
+            error_details: None,
+        },
+        now,
+    )
+    .await;
+    let abstained = seed_outcome_episode(
+        &memory,
+        "abstained mentioning success and failure",
+        Core::Abstained {
+            reason: "success unlikely, failure certain".to_string(),
+            stopped_at_step: 3,
+            infeasibility_signals: vec![],
+        },
+        now,
+    )
+    .await;
+    let unfinished = seed_episode(&memory, "no outcome yet", "default", vec![], now).await;
+
+    for (requested, expected, label) in [
+        (CliTaskOutcome::Success, success, "success"),
+        (CliTaskOutcome::PartialSuccess, partial, "partial_success"),
+        (CliTaskOutcome::Failure, failure, "failure"),
+    ] {
+        let list = prepare_list_results(
+            None,
+            None,
+            None,
+            None,
+            None,
+            EpisodeSortOrder::Oldest,
+            None,
+            None,
+            Some(requested),
+            0,
+            10,
+            &memory,
+            &Config::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(list.episodes.len(), 1, "filter {label} must match once");
+        assert_eq!(
+            list.episodes[0].episode_id,
+            expected.to_string(),
+            "filter {label}"
+        );
+        assert_eq!(list.total_count, 1, "filter {label} total");
+        assert_eq!(list.applied_filters.outcome.as_deref(), Some(label));
+        assert_ne!(expected, abstained, "filter {label} must exclude Abstained");
+        assert_ne!(
+            expected, unfinished,
+            "filter {label} must exclude unfinished"
+        );
+    }
+}
+
+#[tokio::test]
+async fn outcome_filter_counts_matches_before_the_limit() {
+    use do_memory_core::TaskOutcome as Core;
+
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let older = seed_outcome_episode(
+        &memory,
+        "older success",
+        Core::Success {
+            verdict: "done".to_string(),
+            artifacts: vec![],
+        },
+        base - chrono::Duration::days(2),
+    )
+    .await;
+    let newer = seed_outcome_episode(
+        &memory,
+        "newer success",
+        Core::Success {
+            verdict: "done too".to_string(),
+            artifacts: vec![],
+        },
+        base,
+    )
+    .await;
+    seed_outcome_episode(
+        &memory,
+        "a failure",
+        Core::Failure {
+            reason: "boom".to_string(),
+            error_details: None,
+        },
+        base,
+    )
+    .await;
+
+    let list = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        None,
+        None,
+        Some(CliTaskOutcome::Success),
+        0,
+        1,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(list.total_count, 2, "total counts the matched population");
+    assert_eq!(list.filtered_count, 1, "the limit only truncates");
+    assert_eq!(list.episodes[0].episode_id, older.to_string());
+    assert_ne!(list.episodes[0].episode_id, newer.to_string());
+}

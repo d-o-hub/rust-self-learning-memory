@@ -35,6 +35,7 @@ pub struct ExtractSummary {
 /// * `memory`       – Shared memory instance.
 /// * `_config`      – CLI configuration (reserved for future use).
 /// * `format`       – Output format (human / json / yaml).
+/// * `dry_run`      – Report the intended re-extraction without touching storage.
 ///
 /// # Errors
 ///
@@ -48,10 +49,11 @@ pub async fn extract_patterns(
     memory: &SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     match (episode_id, all) {
-        (Some(id_str), false) => extract_single(id_str, memory, format).await,
-        (None, true) => extract_all_without_patterns(memory, format).await,
+        (Some(id_str), false) => extract_single(id_str, memory, format, dry_run).await,
+        (None, true) => extract_all_without_patterns(memory, format, dry_run).await,
         (Some(_), true) => anyhow::bail!("Provide either --episode-id <uuid> or --all, not both"),
         (None, false) => anyhow::bail!("Provide either --episode-id <uuid> or --all"),
     }
@@ -61,9 +63,14 @@ async fn extract_single(
     id_str: String,
     memory: &SelfLearningMemory,
     format: OutputFormat,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     let episode_uuid = Uuid::parse_str(&id_str)
         .map_err(|_| anyhow::anyhow!("Invalid episode ID format: {}", id_str))?;
+
+    if dry_run {
+        return preview_single(episode_uuid, id_str, memory, format).await;
+    }
 
     let count = memory
         .re_extract_patterns(episode_uuid)
@@ -86,6 +93,7 @@ async fn extract_single(
 async fn extract_all_without_patterns(
     memory: &SelfLearningMemory,
     format: OutputFormat,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     // Retrieve all completed episodes that currently have no patterns linked.
     let episodes = memory
@@ -103,6 +111,23 @@ async fn extract_all_without_patterns(
             episodes_processed: 0,
             total_patterns_extracted: 0,
             results: vec![],
+        };
+        return print_summary(&summary, format);
+    }
+
+    if dry_run {
+        let results = candidates
+            .iter()
+            .map(|ep| EpisodeExtractResult {
+                episode_id: ep.episode_id.to_string(),
+                patterns_extracted: 0,
+                status: "dry-run: would re-extract patterns".to_string(),
+            })
+            .collect();
+        let summary = ExtractSummary {
+            episodes_processed: candidates.len(),
+            total_patterns_extracted: 0,
+            results,
         };
         return print_summary(&summary, format);
     }
@@ -135,6 +160,42 @@ async fn extract_all_without_patterns(
         episodes_processed: results.len(),
         total_patterns_extracted: total,
         results,
+    };
+
+    print_summary(&summary, format)
+}
+
+/// Validate the target exactly as the real path does, then report what the
+/// re-extraction would touch without storing anything (issue #1416).
+async fn preview_single(
+    episode_uuid: Uuid,
+    id_str: String,
+    memory: &SelfLearningMemory,
+    format: OutputFormat,
+) -> anyhow::Result<()> {
+    let episode = memory
+        .get_episode(episode_uuid)
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to re-extract patterns for {}: {}", id_str, e))?;
+
+    if !episode.is_complete() {
+        return Err(anyhow::anyhow!(
+            "Failed to re-extract patterns for {}: episode is not completed",
+            id_str
+        ));
+    }
+
+    let summary = ExtractSummary {
+        episodes_processed: 1,
+        total_patterns_extracted: 0,
+        results: vec![EpisodeExtractResult {
+            episode_id: id_str,
+            patterns_extracted: 0,
+            status: format!(
+                "dry-run: would replace {} linked pattern(s)",
+                episode.patterns.len()
+            ),
+        }],
     };
 
     print_summary(&summary, format)

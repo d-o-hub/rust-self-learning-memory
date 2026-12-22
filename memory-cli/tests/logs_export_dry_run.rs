@@ -1,6 +1,6 @@
 //! End-to-end coverage for the logs-export dry-run contract (issue #1415).
 //!
-//! The real binary runs with an isolated `XDG_DATA_HOME`, so the export plan is
+//! The real binary runs with an isolated `MEMORY_DATA_DIR`, so the export plan is
 //! the only thing the default configuration touches.
 
 use assert_cmd::Command;
@@ -12,7 +12,7 @@ fn cli(data_home: &TempDir) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("do-memory-cli"));
     command
         .env("RUST_LOG", "error")
-        .env("XDG_DATA_HOME", data_home.path())
+        .env("MEMORY_DATA_DIR", data_home.path().join("do-memory-cli"))
         .current_dir(data_home.path());
     command
 }

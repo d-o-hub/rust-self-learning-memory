@@ -11,6 +11,14 @@
     clippy::excessive_nesting,
     reason = "Complex control flow in cache logic"
 )]
+// Deliberately `allow`, not `expect`: whether any function trips the threshold
+// depends on feature selection and on `#[instrument]` expansion, so an
+// `expect` here fails as "unfulfilled" in configurations that compile less of
+// the crate (for example the examples' build graph after a dependency bump).
+#![allow(
+    clippy::cognitive_complexity,
+    reason = "long-standing complex functions; lint fulfillment is configuration-dependent"
+)]
 // Cast-related: necessary for SQL storage metrics and statistics
 #![expect(
     clippy::cast_precision_loss,
@@ -31,11 +39,6 @@
 #![expect(
     clippy::cast_lossless,
     reason = "explicit widening casts document intent"
-)]
-// Documentation/pedantic: would require extensive rework
-#![expect(
-    clippy::cognitive_complexity,
-    reason = "long-standing complex functions"
 )]
 #![expect(
     clippy::missing_errors_doc,

@@ -1,7 +1,8 @@
 //! End-to-end coverage for the saved-filter dry-run contract (issue #1414).
 //!
-//! Each test runs the real binary with an isolated `XDG_DATA_HOME`, so the
-//! filters live in a temporary data directory instead of the developer's.
+//! Each test runs the real binary with an isolated `MEMORY_DATA_DIR`, the
+//! portable override the CLI resolves its data directory from (XDG_DATA_HOME is
+//! Linux-only and ignored on macOS by `dirs::data_dir`).
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -12,7 +13,7 @@ fn cli(data_home: &TempDir) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("do-memory-cli"));
     command
         .env("RUST_LOG", "error")
-        .env("XDG_DATA_HOME", data_home.path())
+        .env("MEMORY_DATA_DIR", data_home.path().join("do-memory-cli"))
         .current_dir(data_home.path());
     command
 }

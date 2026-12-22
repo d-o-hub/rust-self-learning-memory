@@ -7,15 +7,13 @@ use do_memory_core::SelfLearningMemory;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Directory holding saved episode filters.
+///
+/// Resolved through the same helper as the rest of the CLI, so `MEMORY_DATA_DIR`
+/// (and the per-platform default) applies here too; the directory itself stays
+/// outside the configured database.
 fn get_filter_path() -> PathBuf {
-    let base_dir = dirs::data_dir()
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".config")
-        })
-        .join("do-memory-cli");
-    base_dir.join("filters")
+    crate::config::types::detect_data_directory().join("filters")
 }
 
 fn load_filters(filter_dir: &PathBuf) -> Vec<SavedFilter> {

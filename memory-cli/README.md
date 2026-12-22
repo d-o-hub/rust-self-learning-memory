@@ -342,10 +342,13 @@ do-memory-cli logs search "timeout connection" --since 1h
 #### Export Logs
 ```bash
 # Export as JSON
-do-memory-cli logs export ./exports/logs.json --format json --since 24h
+do-memory-cli logs export --path ./exports/logs.json --format json --since 24h
 
 # Export as CSV
-do-memory-cli logs export ./exports/logs.csv --format csv --since 7d
+do-memory-cli logs export --path ./exports/logs.csv --format csv --since 7d
+
+# Preview the export without writing anything
+do-memory-cli --dry-run logs export --path ./exports/logs.json --format json --since 24h
 ```
 
 #### Log Statistics

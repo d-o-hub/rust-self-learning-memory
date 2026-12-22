@@ -7,7 +7,7 @@
 //! encoder-aware comparison, so a broken quoting rule cannot hide by being read
 //! back with the same rule (issue #1443).
 
-use super::render_export;
+use super::{preview_export, render_export};
 use crate::commands::logs::ExportFormat;
 use do_memory_core::{Episode, ExecutionStep, TaskOutcome};
 use do_memory_test_utils::create_test_episode;
@@ -238,4 +238,64 @@ fn txt_export_is_unchanged() {
     let txt = render_export(&[episode], &ExportFormat::Txt).unwrap();
 
     assert_eq!(txt, expected);
+}
+
+#[test]
+fn preview_export_reports_a_create_without_writing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let nested = dir.path().join("nested");
+    let path = nested.join("logs.json");
+
+    let preview = preview_export(&path, &ExportFormat::Json, 3, 128);
+
+    assert!(
+        preview.contains("DRY RUN: would create"),
+        "preview must announce a create: {preview}"
+    );
+    assert!(
+        preview.contains(&path.display().to_string()),
+        "preview must name the target path: {preview}"
+    );
+    assert!(
+        preview.contains("3 records") && preview.contains("128 bytes"),
+        "preview must describe the payload: {preview}"
+    );
+    assert!(!nested.exists(), "a preview must not create directories");
+}
+
+#[test]
+fn preview_export_reports_an_overwrite_for_an_existing_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("logs.csv");
+    std::fs::write(&path, b"original").expect("seed export target");
+
+    let preview = preview_export(&path, &ExportFormat::Csv, 1, 9);
+
+    assert!(
+        preview.contains("DRY RUN: would overwrite"),
+        "preview must announce an overwrite: {preview}"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read back"),
+        b"original",
+        "a preview must leave the target bytes unchanged"
+    );
+}
+
+#[test]
+fn preview_export_labels_each_format() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("logs.out");
+
+    for (format, label) in [
+        (ExportFormat::Json, "json"),
+        (ExportFormat::Csv, "csv"),
+        (ExportFormat::Txt, "txt"),
+    ] {
+        let preview = preview_export(&path, &format, 0, 0);
+        assert!(
+            preview.ends_with(&format!("{label})")),
+            "preview for {label} must end with the format label: {preview}"
+        );
+    }
 }

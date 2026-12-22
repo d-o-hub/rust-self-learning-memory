@@ -1,3 +1,11 @@
 # Crate-root #![allow(...)] ceiling baseline for scripts/check-lint-suppressions.sh
 # Regenerate with: ./scripts/check-lint-suppressions.sh --update
-0
+# Justification for 1 (was 0):
+#   memory-storage-turso/src/lib.rs converts its crate-root
+#   #![expect(clippy::cognitive_complexity)] into #![allow(...)]. Whether any
+#   function in that crate trips the threshold depends on feature selection and
+#   on #[instrument] expansion, so the `expect` form failed as "unfulfilled"
+#   whenever a configuration compiled less of the crate (first seen on the
+#   examples' build graph after the tokio/tracing patch bump in PR #1457). The
+#   suppression itself is unchanged; only its form is now configuration-stable.
+1

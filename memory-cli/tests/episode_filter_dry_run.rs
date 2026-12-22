@@ -1,7 +1,7 @@
 //! End-to-end coverage for the saved-filter dry-run contract (issue #1414).
 //!
 //! Each test runs the real binary with an isolated `MEMORY_DATA_DIR`, the
-//! portable override the CLI resolves its data directory from (XDG_DATA_HOME is
+//! portable override the CLI resolves its data directory from (`XDG_DATA_HOME` is
 //! Linux-only and ignored on macOS by `dirs::data_dir`).
 
 use assert_cmd::Command;

@@ -2,6 +2,10 @@
 
 use anyhow::Result;
 use clap::Subcommand;
+
+use super::batch_plan::{
+    BatchStep, benchmark_preview, delete_preview, delete_step, mutate_step, update_preview,
+};
 use do_memory_core::{
     Pattern, PatternEffectiveness, TaskContext, episode::PatternId, types::OutcomeStats,
 };
@@ -94,26 +98,31 @@ pub struct BatchOperationResult {
     pub errors: Vec<String>,
 }
 
-/// Execute batch pattern command
+/// Execute batch pattern command.
+///
+/// `global_dry_run` is the global `--dry-run` flag: it is combined with each
+/// subcommand's own preview flag and applied before any mutation or prompt
+/// (issue #1416).
 pub async fn execute_pattern_batch_command(
     cmd: PatternBatchCommands,
     storage: &mut TursoStorage,
+    global_dry_run: bool,
 ) -> Result<()> {
     match cmd {
         PatternBatchCommands::Store { count, dry_run } => {
-            execute_batch_store(storage, count, dry_run).await
+            execute_batch_store(storage, count, dry_run || global_dry_run).await
         }
         PatternBatchCommands::Get { ids, format } => execute_batch_get(storage, ids, format).await,
         PatternBatchCommands::Update { ids, success_rate } => {
-            execute_batch_update(storage, ids, success_rate).await
+            execute_batch_update(storage, ids, success_rate, global_dry_run).await
         }
         PatternBatchCommands::Delete {
             ids,
             force,
             dry_run,
-        } => execute_batch_delete(storage, ids, force, dry_run).await,
+        } => execute_batch_delete(storage, ids, force, dry_run || global_dry_run).await,
         PatternBatchCommands::Benchmark { count, batch_size } => {
-            execute_benchmark(storage, count, batch_size).await
+            execute_benchmark(storage, count, batch_size, global_dry_run).await
         }
     }
 }
@@ -239,6 +248,7 @@ async fn execute_batch_update(
     storage: &mut TursoStorage,
     ids_str: String,
     success_rate: Option<f32>,
+    dry_run: bool,
 ) -> Result<()> {
     let ids: Vec<PatternId> = ids_str
         .split(',')
@@ -271,6 +281,17 @@ async fn execute_batch_update(
                 outcome_stats.failure_count = total - outcome_stats.success_count;
             }
         }
+    }
+
+    if mutate_step(dry_run) == BatchStep::Preview {
+        println!("{}", update_preview(updated_patterns.len(), success_rate));
+        for pattern in updated_patterns.iter().take(5) {
+            println!("  Pattern ID: {}", pattern.id());
+        }
+        if updated_patterns.len() > 5 {
+            println!("  ... and {} more", updated_patterns.len() - 5);
+        }
+        return Ok(());
     }
 
     let start = std::time::Instant::now();
@@ -312,22 +333,30 @@ async fn execute_batch_delete(
         return Ok(());
     }
 
-    if !force {
-        println!(
-            "⚠️  About to delete {} patterns. Continue? [y/N]",
-            ids.len()
-        );
-        let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        if !input.trim().eq_ignore_ascii_case("y") {
-            println!("❌ Cancelled");
+    match delete_step(force, dry_run) {
+        BatchStep::Preview => {
+            println!("{}", delete_preview(ids.len()));
+            for id in ids.iter().take(5) {
+                println!("  Pattern ID: {}", id);
+            }
+            if ids.len() > 5 {
+                println!("  ... and {} more", ids.len() - 5);
+            }
             return Ok(());
         }
-    }
-
-    if dry_run {
-        println!("🔍 Dry run - would delete {} patterns", ids.len());
-        return Ok(());
+        BatchStep::Confirm => {
+            println!(
+                "⚠️  About to delete {} patterns. Continue? [y/N]",
+                ids.len()
+            );
+            let mut input = String::new();
+            std::io::stdin().read_line(&mut input)?;
+            if !input.trim().eq_ignore_ascii_case("y") {
+                println!("❌ Cancelled");
+                return Ok(());
+            }
+        }
+        BatchStep::Execute => {}
     }
 
     println!("📦 Deleting {} patterns...", ids.len());
@@ -349,10 +378,16 @@ async fn execute_benchmark(
     storage: &mut TursoStorage,
     count: usize,
     batch_size: usize,
+    dry_run: bool,
 ) -> Result<()> {
     println!("🚀 Starting batch pattern benchmark...");
     println!("   Patterns: {}", count);
     println!("   Batch size: {}\n", batch_size);
+
+    if mutate_step(dry_run) == BatchStep::Preview {
+        println!("{}", benchmark_preview(count, batch_size));
+        return Ok(());
+    }
 
     // Generate test patterns
     let patterns: Vec<Pattern> = (0..count)

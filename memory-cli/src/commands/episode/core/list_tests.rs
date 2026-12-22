@@ -377,3 +377,162 @@ async fn outcome_filter_counts_matches_before_the_limit() {
     assert_eq!(list.episodes[0].episode_id, older.to_string());
     assert_ne!(list.episodes[0].episode_id, newer.to_string());
 }
+
+// ── Date-bound validation (issue #1428) ───────────────────────────────────
+
+async fn list_with_bounds(
+    memory: &SelfLearningMemory,
+    since: Option<&str>,
+    until: Option<&str>,
+) -> anyhow::Result<EpisodeListFiltered> {
+    prepare_list_results(
+        None,
+        None,
+        None,
+        since.map(str::to_string),
+        until.map(str::to_string),
+        EpisodeSortOrder::Oldest,
+        None,
+        None,
+        None,
+        0,
+        100,
+        memory,
+        &Config::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn malformed_since_names_the_flag_and_value() {
+    let memory = SelfLearningMemory::new();
+
+    let err = list_with_bounds(&memory, Some("not-a-date"), None)
+        .await
+        .expect_err("a malformed --since must fail");
+
+    let text = err.to_string();
+    assert!(text.contains("--since"), "got: {text}");
+    assert!(text.contains("not-a-date"), "got: {text}");
+    assert!(text.contains("RFC 3339"), "got: {text}");
+}
+
+#[tokio::test]
+async fn malformed_until_names_the_flag_and_value() {
+    let memory = SelfLearningMemory::new();
+
+    let err = list_with_bounds(&memory, None, Some("31/01/2026"))
+        .await
+        .expect_err("a malformed --until must fail");
+
+    let text = err.to_string();
+    assert!(text.contains("--until"), "got: {text}");
+    assert!(text.contains("31/01/2026"), "got: {text}");
+}
+
+#[tokio::test]
+async fn reversed_range_is_an_error_not_an_empty_result() {
+    let memory = SelfLearningMemory::new();
+
+    let err = list_with_bounds(
+        &memory,
+        Some("2026-02-01T00:00:00Z"),
+        Some("2026-01-01T00:00:00Z"),
+    )
+    .await
+    .expect_err("a reversed range must fail");
+
+    let text = err.to_string();
+    assert!(text.contains("--since"), "got: {text}");
+    assert!(text.contains("--until"), "got: {text}");
+}
+
+#[tokio::test]
+async fn equivalent_rfc3339_spellings_select_the_same_episodes() {
+    let memory = SelfLearningMemory::new();
+    let instant = chrono::DateTime::parse_from_rfc3339("2026-01-31T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let earlier = seed_episode(
+        &memory,
+        "before the bound",
+        "default",
+        vec![],
+        instant - chrono::Duration::hours(1),
+    )
+    .await;
+    let at_bound = seed_episode(&memory, "at the bound", "default", vec![], instant).await;
+    assert_ne!(earlier, at_bound);
+
+    let utc = list_with_bounds(&memory, Some("2026-01-31T12:00:00Z"), None)
+        .await
+        .unwrap();
+    let offset = list_with_bounds(&memory, Some("2026-01-31T13:00:00+01:00"), None)
+        .await
+        .unwrap();
+
+    assert_eq!(utc.total_count, 1, "only the episode at the bound matches");
+    assert_eq!(
+        utc.episodes
+            .iter()
+            .map(|e| &e.episode_id)
+            .collect::<Vec<_>>(),
+        offset
+            .episodes
+            .iter()
+            .map(|e| &e.episode_id)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(utc.episodes[0].episode_id, at_bound.to_string());
+}
+
+#[tokio::test]
+async fn bounds_are_inclusive_and_omitted_sides_are_unbounded() {
+    let memory = SelfLearningMemory::new();
+    let instant = chrono::DateTime::parse_from_rfc3339("2026-01-31T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let before = seed_episode(
+        &memory,
+        "an hour before",
+        "default",
+        vec![],
+        instant - chrono::Duration::hours(1),
+    )
+    .await;
+    let at_bound = seed_episode(&memory, "exactly on the bound", "default", vec![], instant).await;
+    let after = seed_episode(
+        &memory,
+        "an hour after",
+        "default",
+        vec![],
+        instant + chrono::Duration::hours(1),
+    )
+    .await;
+
+    let both = list_with_bounds(
+        &memory,
+        Some("2026-01-31T12:00:00Z"),
+        Some("2026-01-31T12:00:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(both.total_count, 1, "both ends are inclusive");
+    assert_eq!(both.episodes[0].episode_id, at_bound.to_string());
+
+    let since_only = list_with_bounds(&memory, Some("2026-01-31T12:00:00Z"), None)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = since_only
+        .episodes
+        .iter()
+        .map(|e| e.episode_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![at_bound.to_string(), after.to_string()],
+        "an omitted --until leaves the upper side unbounded"
+    );
+    assert_ne!(at_bound.to_string(), before.to_string());
+    assert_ne!(after.to_string(), before.to_string());
+}

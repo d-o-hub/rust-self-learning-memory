@@ -39,12 +39,12 @@ pub enum EpisodeCommands {
         #[arg(long, value_name = "QUERY")]
         semantic_search: Option<String>,
 
-        /// Filter episodes created after this date (ISO 8601)
-        #[arg(long)]
+        /// Filter episodes created at or after this date (RFC 3339, e.g. 2026-01-31T12:00:00Z)
+        #[arg(long, value_name = "RFC3339")]
         since: Option<String>,
 
-        /// Filter episodes created before this date (ISO 8601)
-        #[arg(long)]
+        /// Filter episodes created at or before this date (RFC 3339, e.g. 2026-02-01T00:00:00Z)
+        #[arg(long, value_name = "RFC3339")]
         until: Option<String>,
 
         /// Sort order (newest, oldest, duration, relevance)

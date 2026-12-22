@@ -75,6 +75,43 @@ fn sort_list_episodes(episodes: &mut [Episode], sort: EpisodeSortOrder) {
     }
 }
 
+/// Parse one explicit date bound, naming the flag and the offending value.
+///
+/// `None` means the operator omitted the bound, which stays unbounded; a value
+/// that does not parse is an error rather than a silently widened query
+/// (issue #1428).
+fn parse_date_bound(
+    flag: &str,
+    value: Option<&str>,
+) -> anyhow::Result<Option<chrono::DateTime<Utc>>> {
+    match value {
+        None => Ok(None),
+        Some(raw) => chrono::DateTime::parse_from_rfc3339(raw)
+            .map(|parsed| Some(parsed.with_timezone(&Utc)))
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Invalid {flag} value '{raw}': expected an RFC 3339 timestamp such as \
+                     2026-01-31T12:00:00Z or 2026-01-31T13:00:00+01:00 ({e})"
+                )
+            }),
+    }
+}
+
+/// Reject a range whose start is later than its end.
+fn validate_date_range(
+    since: Option<chrono::DateTime<Utc>>,
+    until: Option<chrono::DateTime<Utc>>,
+) -> anyhow::Result<()> {
+    if let (Some(start), Some(end)) = (since, until) {
+        if start > end {
+            return Err(anyhow::anyhow!(
+                "--since ({start}) must not be later than --until ({end})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[expect(clippy::too_many_arguments)]
 /// Fetch the complete matching set, apply every filter first, then sort and
 /// paginate so ordering and offsets act on the full set rather than a window.
@@ -138,16 +175,9 @@ async fn prepare_list_results(
         });
     }
 
-    let since_date = since.clone().and_then(|s| {
-        chrono::DateTime::parse_from_rfc3339(&s)
-            .ok()
-            .map(|d| d.with_timezone(&Utc))
-    });
-    let until_date = until.clone().and_then(|u| {
-        chrono::DateTime::parse_from_rfc3339(&u)
-            .ok()
-            .map(|d| d.with_timezone(&Utc))
-    });
+    let since_date = parse_date_bound("--since", since.as_deref())?;
+    let until_date = parse_date_bound("--until", until.as_deref())?;
+    validate_date_range(since_date, until_date)?;
 
     episodes.retain(|episode| {
         let episode_start = episode.start_time.with_timezone(&Utc);

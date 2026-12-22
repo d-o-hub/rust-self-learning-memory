@@ -6,12 +6,43 @@ use crate::output::OutputFormat;
 use chrono::Utc;
 use do_memory_core::Episode;
 use do_memory_core::SelfLearningMemory;
+use do_memory_core::TaskOutcome as CoreTaskOutcome;
+
+use super::types::TaskOutcome as CliTaskOutcome;
 
 /// Maximum allowed limit for episode list operations
 const MAX_LIST_LIMIT: usize = 1000;
 
 /// Minimum allowed limit for episode list operations
 const MIN_LIST_LIMIT: usize = 1;
+
+/// Lower-case label of the CLI outcome choice, matching the `--outcome` flag
+/// spelling so the applied-filter echo and the filter itself cannot drift.
+fn outcome_label(outcome: CliTaskOutcome) -> &'static str {
+    match outcome {
+        CliTaskOutcome::Success => "success",
+        CliTaskOutcome::PartialSuccess => "partial_success",
+        CliTaskOutcome::Failure => "failure",
+    }
+}
+
+/// Variant-only match between a stored outcome and the requested CLI choice.
+///
+/// Payload text never participates: a failure reason mentioning "success" must
+/// not match `--outcome success`, a partial success must not match it either,
+/// and `Abstained` matches no choice at all (issue #1427). Episodes without an
+/// outcome are filtered out by the caller.
+fn outcome_matches(stored: &CoreTaskOutcome, requested: CliTaskOutcome) -> bool {
+    matches!(
+        (stored, requested),
+        (CoreTaskOutcome::Success { .. }, CliTaskOutcome::Success)
+            | (
+                CoreTaskOutcome::PartialSuccess { .. },
+                CliTaskOutcome::PartialSuccess
+            )
+            | (CoreTaskOutcome::Failure { .. }, CliTaskOutcome::Failure)
+    )
+}
 /// Sort a fully filtered episode set using deterministic tie-breakers so
 /// equal keys never reorder across pages.
 fn sort_list_episodes(episodes: &mut [Episode], sort: EpisodeSortOrder) {
@@ -143,12 +174,12 @@ async fn prepare_list_results(
     }
 
     if let Some(out) = &outcome {
+        let requested = *out;
         episodes.retain(|episode| {
-            episode.outcome.as_ref().is_some_and(|o| {
-                let o_str = format!("{:?}", o).to_lowercase();
-                let out_str = format!("{:?}", out).to_lowercase();
-                o_str.contains(&out_str)
-            })
+            episode
+                .outcome
+                .as_ref()
+                .is_some_and(|stored| outcome_matches(stored, requested))
         });
     }
 
@@ -188,7 +219,7 @@ async fn prepare_list_results(
         until,
         domain,
         tags,
-        outcome: outcome.map(|o| format!("{:?}", o)),
+        outcome: outcome.map(|o| outcome_label(o).to_string()),
         sort: format!("{:?}", sort),
         offset,
         limit,

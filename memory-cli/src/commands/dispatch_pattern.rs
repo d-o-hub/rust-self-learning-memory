@@ -69,7 +69,7 @@ pub async fn handle_pattern_command(
             pattern::pattern_effectiveness(top, min_uses, memory, config, format).await
         }
         PatternCommands::Extract { episode_id, all } => {
-            pattern::extract_patterns(episode_id, all, memory, config, format).await
+            pattern::extract_patterns(episode_id, all, memory, config, format, dry_run).await
         }
         PatternCommands::Decay {
             dry_run: decay_dry_run,
@@ -89,7 +89,7 @@ pub async fn handle_pattern_command(
                 .await
                 .map_err(|e| anyhow::anyhow!("Failed to create Turso storage: {}", e))?;
 
-            pattern::execute_pattern_batch_command(command, &mut storage).await
+            pattern::execute_pattern_batch_command(command, &mut storage, dry_run).await
         }
     }
 }

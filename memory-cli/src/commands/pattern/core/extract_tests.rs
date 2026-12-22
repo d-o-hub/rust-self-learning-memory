@@ -58,6 +58,7 @@ async fn extract_single_invalid_uuid_returns_error() {
         &memory,
         &config,
         OutputFormat::Human,
+        false,
     )
     .await
     .expect_err("should fail for bad uuid");
@@ -79,6 +80,7 @@ async fn extract_single_missing_episode_returns_error() {
         &memory,
         &config,
         OutputFormat::Human,
+        false,
     )
     .await
     .expect_err("should fail for missing episode");
@@ -110,6 +112,7 @@ async fn extract_single_incomplete_episode_returns_error() {
         &memory,
         &config,
         OutputFormat::Human,
+        false,
     )
     .await
     .expect_err("should fail for incomplete episode");
@@ -135,6 +138,7 @@ async fn extract_single_completed_episode_succeeds() {
         &memory,
         &config,
         OutputFormat::Human,
+        false,
     )
     .await;
 
@@ -156,6 +160,7 @@ async fn extract_single_json_format() {
         &memory,
         &config,
         OutputFormat::Json,
+        false,
     )
     .await;
 
@@ -177,6 +182,7 @@ async fn extract_single_yaml_format() {
         &memory,
         &config,
         OutputFormat::Yaml,
+        false,
     )
     .await;
 
@@ -191,7 +197,7 @@ async fn extract_all_no_completed_episodes() {
     let config = Config::default();
 
     // Act
-    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human).await;
+    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human, false).await;
 
     // Assert
     assert!(result.is_ok(), "{:?}", result);
@@ -242,7 +248,7 @@ async fn extract_all_skips_episodes_already_having_patterns() {
     let has_patterns = !ep.patterns.is_empty();
 
     // Act – --all only targets episodes with no patterns
-    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human).await;
+    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human, false).await;
 
     // Assert
     assert!(result.is_ok(), "{:?}", result);
@@ -293,7 +299,7 @@ async fn extract_all_with_candidate_processes_non_empty_list() {
     assert!(ep.patterns.is_empty(), "expected no patterns before --all");
 
     // Act – JSON output exercises the non-empty candidate path (lines 110–140)
-    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Json).await;
+    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Json, false).await;
 
     // Assert – command succeeds (covers the processing loop even if 0 new patterns)
     assert!(result.is_ok(), "extract --all failed: {:?}", result);
@@ -329,7 +335,7 @@ async fn extract_all_human_format_with_candidate() {
         .expect("complete failed");
 
     // Act – exercises the non-empty path with Human output (line 140)
-    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human).await;
+    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human, false).await;
 
     // Assert
     assert!(result.is_ok(), "{:?}", result);
@@ -348,6 +354,7 @@ async fn extract_both_flags_returns_error() {
         &memory,
         &config,
         OutputFormat::Human,
+        false,
     )
     .await
     .expect_err("should fail when both flags set");
@@ -363,7 +370,7 @@ async fn extract_no_flags_returns_error() {
     let config = Config::default();
 
     // Act
-    let err = extract_patterns(None, false, &memory, &config, OutputFormat::Human)
+    let err = extract_patterns(None, false, &memory, &config, OutputFormat::Human, false)
         .await
         .expect_err("should fail when no flags set");
 
@@ -421,7 +428,195 @@ async fn extract_single_with_steps_extracts_patterns() {
         &memory,
         &config,
         OutputFormat::Json,
+        false,
     )
     .await;
     assert!(cli_result.is_ok(), "CLI path failed: {:?}", cli_result);
+}
+
+// ── Global dry-run (issue #1416) ──────────────────────────────────────────
+
+async fn completed_episode_with_step(memory: &SelfLearningMemory) -> Uuid {
+    let id = memory
+        .start_episode(
+            "dry-run extraction test".to_string(),
+            TaskContext::default(),
+            TaskType::Testing,
+        )
+        .await;
+    let mut step = ExecutionStep::new(1, "test_tool".to_string(), "run tests".to_string());
+    step.result = Some(ExecutionResult::Success {
+        output: "all passed".to_string(),
+    });
+    memory.log_step(id, step).await;
+    memory
+        .complete_episode(
+            id,
+            TaskOutcome::Success {
+                verdict: "done".to_string(),
+                artifacts: vec![],
+            },
+        )
+        .await
+        .expect("complete failed");
+    id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn extract_single_dry_run_changes_no_pattern_rows() {
+    // Arrange – `complete_episode` already extracts with threshold 0.0, so the
+    // episode starts with linked patterns; a dry run must leave them untouched.
+    let memory = test_memory();
+    let config = Config::default();
+    let episode_id = completed_episode_with_step(&memory).await;
+
+    let patterns_before = memory
+        .get_all_patterns()
+        .await
+        .expect("list patterns")
+        .len();
+    let links_before = memory
+        .get_episode(episode_id)
+        .await
+        .expect("episode")
+        .patterns;
+
+    // Act
+    let result = extract_patterns(
+        Some(episode_id.to_string()),
+        false,
+        &memory,
+        &config,
+        OutputFormat::Json,
+        true,
+    )
+    .await;
+
+    // Assert
+    assert!(result.is_ok(), "dry run failed: {:?}", result);
+    let patterns_after = memory.get_all_patterns().await.expect("list patterns");
+    assert_eq!(
+        patterns_after.len(),
+        patterns_before,
+        "a dry run must not store or replace pattern rows"
+    );
+    let links_after = memory
+        .get_episode(episode_id)
+        .await
+        .expect("episode")
+        .patterns;
+    assert_eq!(
+        links_after, links_before,
+        "a dry run must not relink the episode"
+    );
+}
+
+/// A completed episode that links no patterns: a `Failure` outcome with no steps
+/// skips every extractor, so `--all` sees it as a candidate.
+async fn completed_pattern_less_episode(memory: &SelfLearningMemory) -> Uuid {
+    let id = memory
+        .start_episode(
+            "failure episode no patterns".to_string(),
+            TaskContext::default(),
+            TaskType::Testing,
+        )
+        .await;
+    memory
+        .complete_episode(
+            id,
+            TaskOutcome::Failure {
+                reason: "deliberate failure for test".to_string(),
+                error_details: None,
+            },
+        )
+        .await
+        .expect("complete failed");
+    id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn extract_all_dry_run_leaves_candidate_episodes_untouched() {
+    // Arrange
+    let memory = test_memory();
+    let config = Config::default();
+    let first = completed_pattern_less_episode(&memory).await;
+    let second = completed_pattern_less_episode(&memory).await;
+    let patterns_before = memory
+        .get_all_patterns()
+        .await
+        .expect("list patterns")
+        .len();
+
+    // Act
+    let result = extract_patterns(None, true, &memory, &config, OutputFormat::Human, true).await;
+
+    // Assert
+    assert!(result.is_ok(), "dry run failed: {:?}", result);
+    assert_eq!(
+        memory
+            .get_all_patterns()
+            .await
+            .expect("list patterns")
+            .len(),
+        patterns_before,
+        "a dry run must not store patterns"
+    );
+    for id in [first, second] {
+        let episode = memory.get_episode(id).await.expect("episode");
+        assert!(
+            episode.patterns.is_empty(),
+            "a dry run must not modify completed pattern-less episodes"
+        );
+    }
+}
+
+#[tokio::test]
+async fn extract_single_dry_run_missing_episode_returns_error() {
+    let memory = test_memory();
+    let config = Config::default();
+
+    let err = extract_patterns(
+        Some("00000000-0000-0000-0000-000000000002".to_string()),
+        false,
+        &memory,
+        &config,
+        OutputFormat::Human,
+        true,
+    )
+    .await
+    .expect_err("dry run must validate the target episode");
+
+    assert!(
+        err.to_string().contains("Failed to re-extract patterns"),
+        "got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn extract_single_dry_run_incomplete_episode_returns_error() {
+    let memory = test_memory();
+    let config = Config::default();
+    let episode_id = memory
+        .start_episode(
+            "incomplete dry-run task".to_string(),
+            TaskContext::default(),
+            TaskType::Testing,
+        )
+        .await;
+
+    let err = extract_patterns(
+        Some(episode_id.to_string()),
+        false,
+        &memory,
+        &config,
+        OutputFormat::Human,
+        true,
+    )
+    .await
+    .expect_err("dry run must reject an incomplete episode");
+
+    assert!(
+        err.to_string().contains("Failed to re-extract patterns"),
+        "got: {err}"
+    );
 }

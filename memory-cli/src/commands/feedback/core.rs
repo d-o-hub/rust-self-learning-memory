@@ -12,6 +12,23 @@ use serde::Serialize;
 use std::io::Write;
 use uuid::Uuid;
 
+/// Parse one comma-separated UUID option, naming the option and the offending
+/// value on failure.
+///
+/// `filter_map(..ok())` used to drop malformed entries, so a mixed list recorded
+/// a session that had silently lost an id while still reporting the input count
+/// (issue #1433). Every supplied id is checked before anything is previewed or
+/// persisted.
+fn parse_uuid_list(option: &str, ids: &[String]) -> Result<Vec<Uuid>> {
+    ids.iter()
+        .map(|raw| {
+            let trimmed = raw.trim();
+            Uuid::parse_str(trimmed)
+                .map_err(|e| anyhow!("Invalid {option} id '{trimmed}': expected a UUID ({e})"))
+        })
+        .collect()
+}
+
 /// Result for session recording
 #[derive(Debug, Serialize)]
 pub struct RecordSessionResult {
@@ -143,24 +160,19 @@ async fn record_session(
     format: OutputFormat,
     dry_run: bool,
 ) -> Result<()> {
+    // Validate every id before the preview or any persistence attempt.
+    let episode_uuid =
+        Uuid::parse_str(&episode_id).map_err(|e| anyhow!("Invalid episode ID: {}", e))?;
+    let playbook_uuids = parse_uuid_list("--playbooks", &playbooks)?;
+
     if dry_run {
         println!(
             "Would record recommendation session with {} patterns and {} playbooks",
             patterns.len(),
-            playbooks.len()
+            playbook_uuids.len()
         );
         return Ok(());
     }
-
-    // Parse episode ID
-    let episode_uuid =
-        Uuid::parse_str(&episode_id).map_err(|e| anyhow!("Invalid episode ID: {}", e))?;
-
-    // Parse playbook IDs
-    let playbook_uuids: Vec<Uuid> = playbooks
-        .iter()
-        .filter_map(|id| Uuid::parse_str(id).ok())
-        .collect();
 
     // Create session
     let session_id = Uuid::new_v4();
@@ -169,7 +181,7 @@ async fn record_session(
         episode_id: episode_uuid,
         timestamp: chrono::Utc::now(),
         recommended_pattern_ids: patterns.clone(),
-        recommended_playbook_ids: playbook_uuids,
+        recommended_playbook_ids: playbook_uuids.clone(),
     };
 
     // Record session (checked: returns a truthful persistence receipt)
@@ -180,7 +192,7 @@ async fn record_session(
         session_id: session_id.to_string(),
         episode_id,
         patterns_recommended: patterns.len(),
-        playbooks_recommended: playbooks.len(),
+        playbooks_recommended: playbook_uuids.len(),
         receipt,
     };
 
@@ -200,23 +212,19 @@ async fn record_feedback(
     format: OutputFormat,
     dry_run: bool,
 ) -> Result<()> {
+    // Validate every id before the preview or any persistence attempt.
+    let session_uuid =
+        Uuid::parse_str(&session_id).map_err(|e| anyhow!("Invalid session ID: {}", e))?;
+    let consulted_uuids = parse_uuid_list("--consulted", &consulted_episodes)?;
+
     if dry_run {
         println!(
-            "Would record feedback with {} applied patterns",
-            applied_patterns.len()
+            "Would record feedback with {} applied patterns and {} consulted episodes",
+            applied_patterns.len(),
+            consulted_uuids.len()
         );
         return Ok(());
     }
-
-    // Parse session ID
-    let session_uuid =
-        Uuid::parse_str(&session_id).map_err(|e| anyhow!("Invalid session ID: {}", e))?;
-
-    // Parse consulted episode IDs
-    let consulted_uuids: Vec<Uuid> = consulted_episodes
-        .iter()
-        .filter_map(|id| Uuid::parse_str(id).ok())
-        .collect();
 
     // Parse outcome
     let outcome = match outcome_str.to_lowercase().as_str() {
@@ -246,7 +254,7 @@ async fn record_feedback(
         revision: 0,
         session_id: session_uuid,
         applied_pattern_ids: applied_patterns.clone(),
-        consulted_episode_ids: consulted_uuids,
+        consulted_episode_ids: consulted_uuids.clone(),
         outcome,
         agent_rating: rating,
     };
@@ -261,7 +269,7 @@ async fn record_feedback(
         success: receipt.is_durable(),
         session_id,
         patterns_applied: applied_patterns.len(),
-        episodes_consulted: consulted_episodes.len(),
+        episodes_consulted: consulted_uuids.len(),
         receipt,
     };
 
@@ -295,145 +303,5 @@ async fn show_stats(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn memory_only_receipt() -> PersistenceReceipt {
-        PersistenceReceipt::MemoryOnly {
-            session_id: Uuid::new_v4(),
-            episode_id: Uuid::new_v4(),
-        }
-    }
-
-    fn persistence_failed_receipt() -> PersistenceReceipt {
-        PersistenceReceipt::PersistenceFailed {
-            session_id: Uuid::new_v4(),
-            episode_id: Uuid::new_v4(),
-            failed_backends: vec!["turso".to_string(), "redb".to_string()],
-        }
-    }
-
-    #[test]
-    fn record_session_result_success_maps_to_receipt_durability() {
-        for receipt in [memory_only_receipt(), persistence_failed_receipt()] {
-            let result = RecordSessionResult {
-                success: receipt.is_durable(),
-                session_id: receipt.session_id().to_string(),
-                episode_id: receipt.episode_id().to_string(),
-                patterns_recommended: 2,
-                playbooks_recommended: 1,
-                receipt: receipt.clone(),
-            };
-            assert_eq!(result.success, result.receipt.is_durable());
-            assert!(
-                !result.success,
-                "non-durable receipt must yield success=false"
-            );
-        }
-    }
-
-    #[test]
-    fn record_feedback_result_success_maps_to_receipt_durability() {
-        for receipt in [memory_only_receipt(), persistence_failed_receipt()] {
-            let result = RecordFeedbackResult {
-                success: receipt.is_durable(),
-                session_id: receipt.session_id().to_string(),
-                patterns_applied: 1,
-                episodes_consulted: 0,
-                receipt: receipt.clone(),
-            };
-            assert_eq!(result.success, result.receipt.is_durable());
-            assert!(
-                !result.success,
-                "non-durable receipt must yield success=false"
-            );
-        }
-    }
-
-    #[test]
-    fn record_session_human_output_renders_memory_only_durability_line() {
-        let receipt = memory_only_receipt();
-        let result = RecordSessionResult {
-            success: receipt.is_durable(),
-            session_id: receipt.session_id().to_string(),
-            episode_id: receipt.episode_id().to_string(),
-            patterns_recommended: 2,
-            playbooks_recommended: 1,
-            receipt: receipt.clone(),
-        };
-        let mut buf = Vec::new();
-        result.write_human(&mut buf).unwrap();
-        let out = String::from_utf8(buf).unwrap();
-        assert!(out.contains(&format!(
-            "Recorded recommendation session: {}",
-            result.session_id
-        )));
-        assert!(
-            out.contains("⚠️ Durability: Memory-only (process-local, will be lost on restart)")
-        );
-    }
-
-    #[test]
-    fn record_feedback_human_output_renders_persistence_failed_durability_line() {
-        let receipt = persistence_failed_receipt();
-        let result = RecordFeedbackResult {
-            success: receipt.is_durable(),
-            session_id: receipt.session_id().to_string(),
-            patterns_applied: 1,
-            episodes_consulted: 0,
-            receipt: receipt.clone(),
-        };
-        let mut buf = Vec::new();
-        result.write_human(&mut buf).unwrap();
-        let out = String::from_utf8(buf).unwrap();
-        assert!(out.contains(&format!(
-            "Recorded feedback for session: {}",
-            result.session_id
-        )));
-        assert!(out.contains("❌ Durability: Persistence Failed (failed backends: turso, redb)"));
-    }
-
-    #[test]
-    fn record_session_result_serializes_receipt_field() {
-        let receipt = memory_only_receipt();
-        let result = RecordSessionResult {
-            success: receipt.is_durable(),
-            session_id: receipt.session_id().to_string(),
-            episode_id: receipt.episode_id().to_string(),
-            patterns_recommended: 0,
-            playbooks_recommended: 0,
-            receipt: receipt.clone(),
-        };
-        let json = serde_json::to_value(&result).unwrap();
-        assert_eq!(json["success"], serde_json::Value::Bool(false));
-        assert_eq!(json["receipt"]["state"], "memory_only");
-        assert_eq!(
-            json["receipt"]["session_id"],
-            serde_json::Value::String(receipt.session_id().to_string())
-        );
-        assert_eq!(
-            json["receipt"]["episode_id"],
-            serde_json::Value::String(receipt.episode_id().to_string())
-        );
-    }
-
-    #[test]
-    fn record_feedback_result_serializes_receipt_field() {
-        let receipt = persistence_failed_receipt();
-        let result = RecordFeedbackResult {
-            success: receipt.is_durable(),
-            session_id: receipt.session_id().to_string(),
-            patterns_applied: 1,
-            episodes_consulted: 0,
-            receipt: receipt.clone(),
-        };
-        let json = serde_json::to_value(&result).unwrap();
-        assert_eq!(json["success"], serde_json::Value::Bool(false));
-        assert_eq!(json["receipt"]["state"], "persistence_failed");
-        let failed_backends = json["receipt"]["failed_backends"]
-            .as_array()
-            .map(|v| v.iter().filter_map(|b| b.as_str()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        assert_eq!(failed_backends, vec!["turso", "redb"]);
-    }
-}
+#[path = "core_tests.rs"]
+mod tests;

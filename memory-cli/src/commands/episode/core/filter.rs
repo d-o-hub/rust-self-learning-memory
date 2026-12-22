@@ -7,15 +7,13 @@ use do_memory_core::SelfLearningMemory;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Directory holding saved episode filters.
+///
+/// Resolved through the same helper as the rest of the CLI, so `MEMORY_DATA_DIR`
+/// (and the per-platform default) applies here too; the directory itself stays
+/// outside the configured database.
 fn get_filter_path() -> PathBuf {
-    let base_dir = dirs::data_dir()
-        .unwrap_or_else(|| {
-            dirs::home_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".config")
-        })
-        .join("do-memory-cli");
-    base_dir.join("filters")
+    crate::config::types::detect_data_directory().join("filters")
 }
 
 fn load_filters(filter_dir: &PathBuf) -> Vec<SavedFilter> {
@@ -41,23 +39,62 @@ fn load_filters(filter_dir: &PathBuf) -> Vec<SavedFilter> {
     filters
 }
 
+fn filter_file_path(filter_dir: &Path, name: &str) -> PathBuf {
+    filter_dir.join(format!("{}.json", name))
+}
+
 fn save_filter(filter_dir: &Path, filter: &SavedFilter) -> anyhow::Result<()> {
     if !filter_dir.exists() {
         fs::create_dir_all(filter_dir)?;
     }
 
-    let path = filter_dir.join(format!("{}.json", filter.name));
+    let path = filter_file_path(filter_dir, &filter.name);
     let content = serde_json::to_string_pretty(filter)?;
     fs::write(path, content)?;
     Ok(())
 }
 
 fn delete_filter_file(filter_dir: &Path, name: &str) -> anyhow::Result<()> {
-    let path = filter_dir.join(format!("{}.json", name));
+    let path = filter_file_path(filter_dir, name);
     if path.exists() {
         fs::remove_file(path)?;
     }
     Ok(())
+}
+
+/// Preview a filter save without touching the filesystem.
+///
+/// Returns the path the real write would target so callers (and tests) can
+/// assert that nothing was created.
+fn preview_filter_save(filter_dir: &Path, filter: &SavedFilter) -> PathBuf {
+    let path = filter_file_path(filter_dir, &filter.name);
+    let action = if path.exists() { "overwrite" } else { "create" };
+    println!(
+        "DRY RUN: would {} filter '{}' at {}",
+        action,
+        filter.name,
+        path.display()
+    );
+    path
+}
+
+/// Preview a filter deletion without touching the filesystem.
+fn preview_filter_delete(filter_dir: &Path, name: &str) -> PathBuf {
+    let path = filter_file_path(filter_dir, name);
+    if path.exists() {
+        println!(
+            "DRY RUN: would delete filter '{}' at {}",
+            name,
+            path.display()
+        );
+    } else {
+        println!(
+            "DRY RUN: filter '{}' is not present at {}; nothing to delete",
+            name,
+            path.display()
+        );
+    }
+    path
 }
 
 pub async fn handle_filter_command(
@@ -65,7 +102,7 @@ pub async fn handle_filter_command(
     #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _memory: &SelfLearningMemory,
     #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _config: &Config,
     #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _format: OutputFormat,
-    _dry_run: bool,
+    dry_run: bool,
 ) -> anyhow::Result<()> {
     let filter_dir = get_filter_path();
 
@@ -94,6 +131,11 @@ pub async fn handle_filter_command(
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
 
+            if dry_run {
+                preview_filter_save(&filter_dir, &filter);
+                return Ok(());
+            }
+
             save_filter(&filter_dir, &filter)?;
             println!("Filter '{}' saved successfully", filter.name);
             Ok(())
@@ -120,6 +162,11 @@ pub async fn handle_filter_command(
             Ok(())
         }
         FilterCommands::Delete { filter_name } => {
+            if dry_run {
+                preview_filter_delete(&filter_dir, &filter_name);
+                return Ok(());
+            }
+
             delete_filter_file(&filter_dir, &filter_name)?;
             println!("Filter '{}' deleted", filter_name);
             Ok(())
@@ -236,3 +283,7 @@ fn build_filter_args(filter: &SavedFilter, override_limit: Option<usize>) -> Str
 
     args.join(" ")
 }
+
+#[cfg(test)]
+#[path = "filter_tests.rs"]
+mod tests;

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # test-workflow-guards.sh — W2.2b: cancelled required checks must not pass as success
+#                         + workflow least-privilege permission guards
 #
 # Usage:
 #   ./scripts/test-workflow-guards.sh --cancelled-required
 #   ./scripts/test-workflow-guards.sh --fixtures
 #   ./scripts/test-workflow-guards.sh --required-aggregate
+#   ./scripts/test-workflow-guards.sh --workflow-permissions
 #
 # Validates that pr-readiness skill and check-pr-readiness.sh treat CANCELLED
-# required checks as blockers (not equivalent to SKIPPED/SUCCESS), and that the
+# required checks as blockers (not equivalent to SKIPPED/SUCCESS), that the
 # CI / Required aggregate evaluator (scripts/ci-required-evaluate.sh) accepts
-# ONLY success results with the same-run fast-gate topology in place.
+# ONLY success results with the same-run fast-gate topology in place, and that
+# CI workflow permissions follow least-privilege (no workflow-wide write grants).
 
 set -euo pipefail
 
@@ -121,6 +124,38 @@ check_required_aggregate() {
   echo "OK: CI / Required aggregate evaluator + same-run fast-gate topology verified"
 }
 
+check_workflow_permissions() {
+  local ci=".github/workflows/ci.yml"
+
+  [[ -f "$ci" ]] || fail "missing $ci"
+
+  # (1) Workflow-level permissions must NOT grant checks:write or security-events:write.
+  #     These are inherited by every job without its own permissions block.
+  #     Issue #1467: workflow-scope write grants are a security risk.
+  local workflow_perms
+  workflow_perms=$(sed -n '/^permissions:/,/^[^ ]/p' "$ci" | head -n -1)
+
+  if printf '%s\n' "$workflow_perms" | rg -q 'checks:\s*write'; then
+    fail "ci.yml workflow-level permissions must not grant 'checks: write' (issue #1467)"
+  fi
+  if printf '%s\n' "$workflow_perms" | rg -q 'security-events:\s*write'; then
+    fail "ci.yml workflow-level permissions must not grant 'security-events: write' (issue #1467)"
+  fi
+  if printf '%s\n' "$workflow_perms" | rg -q 'contents:\s*write'; then
+    fail "ci.yml workflow-level permissions must not grant 'contents: write' (issue #1467)"
+  fi
+  if printf '%s\n' "$workflow_perms" | rg -q 'id-token:\s*write'; then
+    fail "ci.yml workflow-level permissions must not grant 'id-token: write' (issue #1467)"
+  fi
+
+  # (2) Workflow-level default should be contents: read (the safe minimum).
+  if ! printf '%s\n' "$workflow_perms" | rg -q 'contents:\s*read'; then
+    fail "ci.yml workflow-level permissions must include 'contents: read' as the default"
+  fi
+
+  echo "OK: ci.yml workflow permissions follow least-privilege (no workflow-wide write grants)"
+}
+
 case "$MODE" in
   --cancelled-required|--fixtures)
     check_cancelled_required
@@ -128,8 +163,11 @@ case "$MODE" in
   --required-aggregate)
     check_required_aggregate
     ;;
+  --workflow-permissions)
+    check_workflow_permissions
+    ;;
   -h|--help)
-    sed -n '2,14p' "$0"
+    sed -n '2,16p' "$0"
     exit 0
     ;;
   *)

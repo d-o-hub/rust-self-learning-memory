@@ -73,6 +73,13 @@ jobs:
           chmod +x scripts/test-workflow-guards.sh
           ./scripts/test-workflow-guards.sh --required-aggregate
 
+      - name: Workflow least-privilege permissions
+        # Regression for issue #1467: ci.yml must not grant workflow-wide
+        # write permissions (checks, security-events, contents, id-token).
+        run: |
+          chmod +x scripts/test-workflow-guards.sh
+          ./scripts/test-workflow-guards.sh --workflow-permissions
+
       - name: Gate contract (default)
         run: |
           chmod +x scripts/validate-gate-contract.sh scripts/run-evals.sh
@@ -131,6 +138,7 @@ jobs:
             echo "|-------|------|"
             echo "| compile-skill-contracts --check | always |"
             echo "| test-workflow-guards --required-aggregate | always |"
+            echo "| test-workflow-guards --workflow-permissions | always |"
             echo "| validate-gate-contract | always |"
             echo "| validate-gate-contract --ci-parity | always |"
             echo "| validate-schema-sql --self-test | always |"

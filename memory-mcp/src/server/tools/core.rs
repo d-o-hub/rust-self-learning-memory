@@ -5,7 +5,7 @@
 use crate::protocol::ToolStub;
 use crate::types::Tool;
 use anyhow::Result;
-use do_memory_core::{Episode, Pattern, TaskOutcome};
+use do_memory_core::Pattern;
 use serde_json::json;
 use std::collections::HashMap;
 use tracing::debug;
@@ -27,17 +27,6 @@ pub struct QueryMemoryRequest {
     pub fields: Option<Vec<String>>,
     /// When true, include F4.1 redacted retrieval provenance (ADR-074)
     pub with_provenance: bool,
-}
-
-/// Calculate a success score for an episode (higher = more successful)
-fn outcome_score(episode: &Episode) -> u8 {
-    match &episode.outcome {
-        Some(TaskOutcome::Success { .. }) => 3,
-        Some(TaskOutcome::PartialSuccess { .. }) => 2,
-        Some(TaskOutcome::Failure { .. }) => 1,
-        Some(TaskOutcome::Abstained { .. }) => 1, // Between failure and partial in core; clamped to u8 scale
-        None => 0,
-    }
 }
 
 impl crate::server::MemoryMCPServer {
@@ -190,83 +179,40 @@ impl crate::server::MemoryMCPServer {
                 .unwrap_or_default(),
         };
 
-        // Query actual memory for relevant episodes (returns Vec<Arc<Episode>>)
+        // Query actual memory for relevant episodes (returns Vec<Arc<Episode>>).
+        //
+        // Issue #1453: the provider pool is independent of the requested page
+        // size. Matching, ordering and truncation happen below, so a `limit: 1`
+        // request never returns a filtered prefix of an unrelated top-1.
+        let candidate_limit = limit.max(crate::constants::QUERY_CANDIDATE_LIMIT);
+
         // F4.1: use provenance path when diagnostics are requested.
         let (arc_episodes, provenance) = if with_provenance {
             let provenanced = self
                 .memory
-                .retrieve_relevant_context_with_provenance(query.clone(), context.clone(), limit)
+                .retrieve_relevant_context_with_provenance(
+                    query.clone(),
+                    context.clone(),
+                    candidate_limit,
+                )
                 .await;
             (provenanced.episodes, Some(provenanced.provenance))
         } else {
             let episodes = self
                 .memory
-                .retrieve_relevant_context(query.clone(), context.clone(), limit)
+                .retrieve_relevant_context(query.clone(), context.clone(), candidate_limit)
                 .await;
             (episodes, None)
         };
 
-        // Strict filtering: only return episodes that actually contain the query.
-        // Dereference Arc<Episode> to access Episode fields
-        let query_lc = query.to_lowercase();
-        let mut episodes: Vec<_> = arc_episodes
-            .into_iter()
-            .filter(|arc_ep| {
-                let ep = arc_ep.as_ref();
-                if ep.task_description.to_lowercase().contains(&query_lc) {
-                    return true;
-                }
-                for step in &ep.steps {
-                    if step.action.to_lowercase().contains(&query_lc) {
-                        return true;
-                    }
-                    if step
-                        .parameters()
-                        .to_string()
-                        .to_lowercase()
-                        .contains(&query_lc)
-                    {
-                        return true;
-                    }
-                    if let Some(result) = &step.result {
-                        if serde_json::to_string(result)
-                            .unwrap_or_default()
-                            .to_lowercase()
-                            .contains(&query_lc)
-                        {
-                            return true;
-                        }
-                    }
-                }
-                false
-            })
-            .map(|arc_ep| arc_ep.as_ref().clone())
-            .collect();
+        // Strict filtering: only return episodes that actually contain the
+        // query, then apply the requested stable ordering (issue #1453).
+        let mut episodes = super::query_ordering::matching_episodes(arc_episodes, &query);
+        super::query_ordering::sort_episodes(&mut episodes, &sort);
 
-        // Apply sorting
-        match sort.as_str() {
-            "newest" => {
-                episodes.sort_by_key(|b| std::cmp::Reverse(b.start_time));
-            }
-            "oldest" => {
-                episodes.sort_by_key(|a| a.start_time);
-            }
-            "duration" => {
-                episodes.sort_by(|a, b| {
-                    let dur_a = a.end_time.map(|e| e - a.start_time);
-                    let dur_b = b.end_time.map(|e| e - b.start_time);
-                    dur_b.cmp(&dur_a)
-                });
-            }
-            "success" => {
-                episodes.sort_by(|a, b| {
-                    let score_a = outcome_score(a);
-                    let score_b = outcome_score(b);
-                    score_b.cmp(&score_a)
-                });
-            }
-            _ => {} // "relevance" - keep default order
-        }
+        // Truncate last: the page is the requested size, drawn from the
+        // matching, ordered candidate set.
+        episodes.truncate(limit);
 
         // Also get relevant patterns
         let patterns = self

@@ -82,6 +82,20 @@ The following tool names are the current contract tracked by parity tests.
 - `health_check`
 - `get_metrics`
 
+#### Memory tool parameters (`query_memory`, `analyze_patterns`)
+
+- `fields` (both tools) selects a projection: omitting it or passing `[]` returns
+  the full document, and at most `MAX_QUERY_FIELDS` (20) entries are honoured.
+- `limit` is bounded by `1..=1000` on both tools — the bound a handler enforces is
+  the bound `tools/list` and `tools/describe` advertise. The default is `10` for
+  `query_memory` and `20` for `analyze_patterns`.
+- `query_memory` matches the candidate pool against the query text, applies the
+  requested `sort` to the whole matched set, and truncates last: `limit: 1`
+  returns the first entry of the same query with `limit: 2`, and a candidate that
+  does not contain the query never shortens the page.
+- `analyze_patterns.statistics.avg_success_rate` is the mean success rate of the
+  returned patterns (`0.0` when none match), not the requested `min_success_rate`.
+
 #### Retrieval telemetry (`get_metrics` with `metric_type: "retrieval"`)
 
 `get_metrics` accepts `metric_type: "retrieval"` to return the retrieval-plane

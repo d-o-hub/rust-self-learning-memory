@@ -11,6 +11,21 @@ use do_memory_mcp::mcp::tools::embeddings::{
 use do_memory_mcp::mcp::tools::quality_metrics::QualityMetricsInput;
 use serde_json::json;
 
+/// Parse the bounded field selection shared by `query_memory` and
+/// `analyze_patterns`.
+///
+/// Only string entries are accepted and at most
+/// [`do_memory_mcp::constants::MAX_QUERY_FIELDS`] are forwarded, so both
+/// handlers honour the same advertised projection contract.
+fn parse_field_selection(args: &Value) -> Option<Vec<String>> {
+    args.get("fields").and_then(|v| v.as_array()).map(|arr| {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(ToString::to_string))
+            .take(do_memory_mcp::constants::MAX_QUERY_FIELDS)
+            .collect()
+    })
+}
+
 /// Handle query_memory tool
 pub async fn handle_query_memory(
     server: &mut MemoryMCPServer,
@@ -46,12 +61,7 @@ pub async fn handle_query_memory(
         .and_then(|v| v.as_str())
         .unwrap_or("relevance")
         .to_string();
-    let fields = args.get("fields").and_then(|v| v.as_array()).map(|arr| {
-        arr.iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .take(do_memory_mcp::constants::MAX_QUERY_FIELDS)
-            .collect()
-    });
+    let fields = parse_field_selection(&args);
     // F4.1 diagnostic flag: redacted retrieval provenance (ADR-074)
     let with_provenance = args
         .get("with_provenance")
@@ -135,11 +145,12 @@ pub async fn handle_analyze_patterns(
         .unwrap_or(do_memory_mcp::constants::DEFAULT_ANALYZE_LIMIT)
         .clamp(
             do_memory_mcp::constants::MIN_QUERY_LIMIT,
-            do_memory_mcp::constants::MAX_SEARCH_LIMIT,
+            do_memory_mcp::constants::MAX_QUERY_LIMIT,
         );
+    let fields = parse_field_selection(&args);
 
     let result = server
-        .analyze_patterns(task_type.clone(), min_success_rate, limit, None)
+        .analyze_patterns(task_type.clone(), min_success_rate, limit, fields)
         .await;
 
     // Audit log the operation

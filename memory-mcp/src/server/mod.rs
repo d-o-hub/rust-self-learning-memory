@@ -38,6 +38,7 @@ pub mod rate_limiter;
 pub mod recall_rule;
 pub mod recommendation_tool_definitions;
 pub mod shared_tool_descriptions;
+pub mod shared_tool_schemas;
 #[cfg(test)]
 mod tests;
 pub mod tool_definitions;

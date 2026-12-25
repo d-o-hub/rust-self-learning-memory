@@ -7,6 +7,7 @@ use crate::server::recommendation_tool_definitions;
 use crate::server::shared_tool_descriptions::{
     query_memory_description, search_patterns_description,
 };
+use crate::server::shared_tool_schemas::{analyze_patterns_schema, query_memory_schema};
 use crate::types::Tool;
 use serde_json::json;
 
@@ -18,77 +19,13 @@ pub fn create_default_tools() -> Vec<Tool> {
     let mut tools = vec![Tool::new(
         "query_memory".to_string(),
         query_memory_description(),
-        json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query describing the task or context"
-                },
-                "domain": {
-                    "type": "string",
-                    "description": "Task domain (e.g., 'web-api', 'data-processing')"
-                },
-                "task_type": {
-                    "type": "string",
-                    "enum": [
-                        "code_generation",
-                        "debugging",
-                        "refactoring",
-                        "testing",
-                        "analysis",
-                        "documentation"
-                    ],
-                    "description": "Type of task being performed"
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 1000,
-                    "default": 10,
-                    "description": "Maximum number of episodes to retrieve"
-                },
-                "sort": {
-                    "type": "string",
-                    "enum": ["relevance", "newest", "oldest", "duration", "success"],
-                    "default": "relevance",
-                    "description": "Sort order for results"
-                },
-                "with_provenance": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "When true, include F4.1 redacted retrieval provenance (fingerprint, cache_hit, index_generation; never raw query text)"
-                }
-            },
-            "required": ["query", "domain"]
-        }),
+        query_memory_schema(),
     )];
 
     tools.push(Tool::new(
         "analyze_patterns".to_string(),
         "Analyze patterns from past episodes to identify successful strategies".to_string(),
-        json!({
-            "type": "object",
-            "properties": {
-                "task_type": {
-                    "type": "string",
-                    "description": "Type of task to analyze patterns for"
-                },
-                "min_success_rate": {
-                    "type": "number",
-                    "default": 0.7,
-                    "description": "Minimum success rate for patterns (0.0-1.0)"
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 1000,
-                    "default": 20,
-                    "description": "Maximum number of patterns to return"
-                }
-            },
-            "required": ["task_type"]
-        }),
+        analyze_patterns_schema(),
     ));
 
     tools.push(Tool::new(

@@ -2,6 +2,7 @@
 
 use crate::server::recall_rule::with_recall_rule;
 use crate::server::shared_tool_descriptions::query_memory_description;
+use crate::server::shared_tool_schemas::{analyze_patterns_schema, query_memory_schema};
 use crate::types::Tool;
 use serde_json::json;
 
@@ -12,44 +13,7 @@ pub(super) fn create_core_tools() -> Vec<Tool> {
         Tool::new(
             "query_memory".to_string(),
             query_memory_description(),
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Search query describing the task or context"
-                    },
-                    "domain": {
-                        "type": "string",
-                        "description": "Task domain (e.g., 'web-api', 'data-processing')"
-                    },
-                    "task_type": {
-                        "type": "string",
-                        "enum": ["code_generation", "debugging", "refactoring", "testing", "analysis", "documentation"],
-                        "description": "Type of task being performed"
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "default": 10,
-                        "minimum": 1,
-                        "maximum": 1000,
-                        "description": "Maximum number of episodes to retrieve"
-                    },
-                    "sort": {
-                        "type": "string",
-                        "enum": ["relevance", "newest", "oldest", "duration", "success"],
-                        "default": "relevance",
-                        "description": "Sort order for results"
-                    },
-                    "fields": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Fields to return (e.g., ['episodes.id', 'episodes.task_description', 'patterns.success_rate'])",
-                        "default": null
-                    }
-                },
-                "required": ["query", "domain"]
-            }),
+            query_memory_schema(),
         ),
         // Health and monitoring
         Tool::new(
@@ -76,36 +40,7 @@ pub(super) fn create_core_tools() -> Vec<Tool> {
         Tool::new(
             "analyze_patterns".to_string(),
             "Analyze patterns from past episodes to identify successful strategies".to_string(),
-            json!({
-                "type": "object",
-                "properties": {
-                    "task_type": {
-                        "type": "string",
-                        "description": "Type of task to analyze patterns for"
-                    },
-                    "min_success_rate": {
-                        "type": "number",
-                        "default": 0.7,
-                        "minimum": 0.0,
-                        "maximum": 1.0,
-                        "description": "Minimum success rate for patterns (0.0-1.0)"
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "default": 20,
-                        "minimum": 1,
-                        "maximum": 1000,
-                        "description": "Maximum number of patterns to return"
-                    },
-                    "fields": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Fields to return (e.g., ['patterns.tool_sequence', 'statistics.most_common_tools'])",
-                        "default": null
-                    }
-                },
-                "required": ["task_type"]
-            }),
+            analyze_patterns_schema(),
         ),
         // Episode lifecycle
         Tool::new(

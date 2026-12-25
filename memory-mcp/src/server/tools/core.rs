@@ -381,9 +381,16 @@ impl crate::server::MemoryMCPServer {
             .take(limit)
             .collect();
 
-        // Calculate statistics
+        // Calculate statistics from the returned patterns, matching the
+        // `query_memory` convention of `0.0` for an empty result set
+        // (issue #1452).
         let total_patterns = filtered_patterns.len();
-        let avg_success_rate = min_success_rate;
+        let avg_success_rate = if filtered_patterns.is_empty() {
+            0.0
+        } else {
+            let sum: f32 = filtered_patterns.iter().map(Pattern::success_rate).sum();
+            sum / filtered_patterns.len() as f32
+        };
 
         // Extract most common tools from patterns
         let mut tool_counts: HashMap<String, usize> = HashMap::new();

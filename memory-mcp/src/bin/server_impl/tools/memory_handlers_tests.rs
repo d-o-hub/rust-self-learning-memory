@@ -257,6 +257,93 @@ async fn test_handle_analyze_patterns_field_selection() {
     );
 }
 
+/// Success rates of the patterns a response actually returned.
+fn returned_success_rates(document: &Value) -> Vec<f64> {
+    document["patterns"]
+        .as_array()
+        .expect("patterns array")
+        .iter()
+        .map(|pattern| {
+            pattern["tool_sequence"]["success_rate"]
+                .as_f64()
+                .expect("tool sequence success rate")
+        })
+        .collect()
+}
+
+fn average(rates: &[f64]) -> f64 {
+    rates.iter().sum::<f64>() / rates.len() as f64
+}
+
+/// `avg_success_rate` describes the returned patterns instead of echoing the
+/// threshold (issue #1452).
+#[tokio::test]
+async fn test_handle_analyze_patterns_average_success_rate() {
+    let memory = Arc::new(SelfLearningMemory::new());
+    seed_tool_sequence_patterns(&memory, &[0.8, 1.0, 0.2]).await;
+    let mut server = MemoryMCPServer::new(SandboxConfig::default(), memory)
+        .await
+        .unwrap();
+
+    let above_threshold = analyze_response(
+        &mut server,
+        json!({"task_type": "testing", "min_success_rate": 0.7}),
+    )
+    .await;
+    assert_eq!(
+        returned_success_rates(&above_threshold).len(),
+        2,
+        "only patterns at or above the threshold qualify"
+    );
+    let reported = above_threshold["statistics"]["avg_success_rate"]
+        .as_f64()
+        .expect("avg_success_rate");
+    assert!(
+        (reported - 0.9).abs() < 1e-5,
+        "0.8 and 1.0 must average to 0.9, not the 0.7 threshold: {reported}"
+    );
+    assert!(
+        (reported - average(&returned_success_rates(&above_threshold))).abs() < 1e-5,
+        "avg_success_rate must be the mean of the returned patterns"
+    );
+
+    let single = analyze_response(
+        &mut server,
+        json!({"task_type": "testing", "min_success_rate": 0.95}),
+    )
+    .await;
+    assert_eq!(returned_success_rates(&single), vec![1.0]);
+    assert_eq!(single["statistics"]["avg_success_rate"], json!(1.0));
+
+    let limited = analyze_response(
+        &mut server,
+        json!({"task_type": "testing", "min_success_rate": 0.0, "limit": 2}),
+    )
+    .await;
+    let limited_rates = returned_success_rates(&limited);
+    assert_eq!(limited_rates.len(), 2, "the limit must truncate the report");
+    let limited_avg = limited["statistics"]["avg_success_rate"]
+        .as_f64()
+        .expect("avg_success_rate");
+    assert!(
+        (limited_avg - average(&limited_rates)).abs() < 1e-5,
+        "a truncated report must average only the returned patterns: {limited_avg} vs {limited_rates:?}"
+    );
+
+    let low_rate_memory = Arc::new(SelfLearningMemory::new());
+    seed_tool_sequence_patterns(&low_rate_memory, &[0.2]).await;
+    let mut low_rate_server = MemoryMCPServer::new(SandboxConfig::default(), low_rate_memory)
+        .await
+        .unwrap();
+    let empty = analyze_response(
+        &mut low_rate_server,
+        json!({"task_type": "testing", "min_success_rate": 0.9}),
+    )
+    .await;
+    assert_eq!(empty["statistics"]["total_patterns"], json!(0));
+    assert_eq!(empty["statistics"]["avg_success_rate"], json!(0.0));
+}
+
 #[tokio::test]
 async fn test_advanced_analysis_truncation() {
     let memory = Arc::new(SelfLearningMemory::new());

@@ -21,6 +21,12 @@ pub const DEFAULT_ANALYZE_LIMIT: usize = 20;
 /// Maximum allowed number of fields for memory queries.
 pub const MAX_QUERY_FIELDS: usize = 20;
 
+/// Size of the episode candidate pool `query_memory` retrieves before strict
+/// text matching and the requested ordering select the returned page
+/// (issue #1453). The pool never shrinks below this, so `limit` truncates a
+/// matched, ordered set instead of the provider's top-N ranking.
+pub const QUERY_CANDIDATE_LIMIT: usize = MAX_QUERY_LIMIT;
+
 // ──── Search / Recommend limits ────
 
 /// Maximum allowed limit for search_patterns.

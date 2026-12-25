@@ -19,4 +19,5 @@ pub mod field_projection;
 pub mod management;
 pub mod monitoring;
 pub mod pattern_search;
+pub mod query_ordering;
 pub mod registry;

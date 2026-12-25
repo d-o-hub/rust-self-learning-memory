@@ -114,6 +114,89 @@ fn get_dispatchable_tool_names() -> Vec<&'static str> {
     ]
 }
 
+/// Assert the published `query_memory` contract.
+fn assert_query_memory_contract(schema: &serde_json::Value) {
+    let properties = schema["properties"]
+        .as_object()
+        .expect("query_memory properties");
+    let provenance = properties
+        .get("with_provenance")
+        .expect("query_memory must advertise with_provenance");
+    assert_eq!(provenance["type"], json!("boolean"));
+    assert_eq!(provenance["default"], json!(false));
+    let fields = properties
+        .get("fields")
+        .expect("query_memory must advertise fields");
+    assert_eq!(fields["type"], json!("array"));
+}
+
+/// Discovery and execution agree on the `query_memory` contract (issue #1451).
+///
+/// A client that discovers tools from `tools/list` or `tools/describe` must
+/// learn about every working parameter, and the legacy definition set must not
+/// drift from the runtime registry.
+#[tokio::test]
+async fn test_query_memory_contract_is_advertised_everywhere() {
+    let server = fresh_server().await;
+    let tools = server.list_all_tools();
+
+    let listed_response = handle_list_tools_with_lazy(list_request(1, None), tools.clone())
+        .expect("tools/list must respond");
+    let listed = listed_response.result.expect("tools/list result");
+    let listed_query = listed["tools"]
+        .as_array()
+        .expect("tools/list array")
+        .iter()
+        .find(|tool| tool["name"] == json!("query_memory"))
+        .expect("query_memory must be listed");
+    assert_query_memory_contract(&listed_query["inputSchema"]);
+
+    let described_response = handle_describe_tool(
+        JsonRpcRequest {
+            jsonrpc: Some("2.0".to_string()),
+            id: Some(json!(2)),
+            method: "tools/describe".to_string(),
+            params: Some(json!({"name": "query_memory"})),
+        },
+        |name| tools.iter().find(|tool| tool.name == name).cloned(),
+    )
+    .expect("tools/describe must respond");
+    let described = described_response.result.expect("tools/describe result");
+    assert_query_memory_contract(&described["tool"]["inputSchema"]);
+
+    let registry_query = tools
+        .iter()
+        .find(|tool| tool.name == "query_memory")
+        .expect("runtime registry query_memory");
+    let legacy = do_memory_mcp::server::tool_definitions::create_default_tools();
+    let legacy_query = legacy
+        .iter()
+        .find(|tool| tool.name == "query_memory")
+        .expect("legacy query_memory");
+    assert_eq!(
+        legacy_query.input_schema, registry_query.input_schema,
+        "the legacy and runtime query_memory schemas must not drift"
+    );
+
+    let registry_analyze = tools
+        .iter()
+        .find(|tool| tool.name == "analyze_patterns")
+        .expect("runtime registry analyze_patterns");
+    let legacy_analyze = legacy
+        .iter()
+        .find(|tool| tool.name == "analyze_patterns")
+        .expect("legacy analyze_patterns");
+    assert_eq!(
+        legacy_analyze.input_schema, registry_analyze.input_schema,
+        "the legacy and runtime analyze_patterns schemas must not drift"
+    );
+    assert!(
+        registry_analyze.input_schema["properties"]["fields"].is_object(),
+        "analyze_patterns must advertise the fields it honours: {}",
+        registry_analyze.input_schema
+    );
+}
+
 /// Test that all advertised tools have dispatch handlers.
 ///
 /// This test creates an MCP server, lists all tools it advertises,

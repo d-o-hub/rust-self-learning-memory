@@ -191,7 +191,7 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
 
 - Issue: When `--storage-mode local` was used without configuring `redb_path`, the combination logic created redb with literal `:memory:` path, creating a file named `:memory:` in CWD or failing silently. Episodes appeared to save but weren't persisted across CLI invocations.
 - Root Cause: `RedbStorage::new(Path::new(":memory:"))` doesn't create an in-memory database — it creates a file literally named `:memory:`. The redb crate doesn't support SQLite-style `:memory:` URLs.
-- Solution: Use `tempfile::tempdir()` for ephemeral redb cache when no explicit path is configured. Leak the TempDir handle (`std::mem::forget`) so the file persists for the process lifetime but cleans up on exit. Also ensure parent directories exist before opening redb files.
+- Solution: Use `tempfile::tempdir()` for ephemeral redb cache when no explicit path is configured. Keep the `TempDir` as an owner in `StorageInitResult` so the file lives as long as the redb handle, and drop that guard to remove the directory once the last owner closes (issue #1445; the earlier `std::mem::forget` leaked the directory for good, so the "cleans up on exit" claim was wrong). Also ensure parent directories exist before opening redb files.
 - Key insight: Test storage paths end-to-end across process boundaries. A single-process test may pass because in-memory state masks the persistence failure.
 - Location: `memory-cli/src/config/storage/combination.rs`, `memory-cli/src/config/storage/mod.rs`
 

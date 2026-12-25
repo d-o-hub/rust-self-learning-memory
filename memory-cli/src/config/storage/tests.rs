@@ -1,35 +1,8 @@
-#![allow(unsafe_code)]
-
+use super::test_support::LocalDatabaseUrlGuard;
 use super::*;
 use do_memory_core::{TaskContext, TaskType};
 use serial_test::serial;
 use tempfile::tempdir;
-
-struct LocalDatabaseUrlGuard {
-    original: Option<String>,
-}
-
-impl LocalDatabaseUrlGuard {
-    fn set_invalid() -> Self {
-        let original = std::env::var("LOCAL_DATABASE_URL").ok();
-        unsafe {
-            std::env::set_var("LOCAL_DATABASE_URL", "invalid://redb-only-test");
-        }
-        Self { original }
-    }
-}
-
-impl Drop for LocalDatabaseUrlGuard {
-    fn drop(&mut self) {
-        unsafe {
-            if let Some(value) = &self.original {
-                std::env::set_var("LOCAL_DATABASE_URL", value);
-            } else {
-                std::env::remove_var("LOCAL_DATABASE_URL");
-            }
-        }
-    }
-}
 
 #[cfg(feature = "redb")]
 #[tokio::test]

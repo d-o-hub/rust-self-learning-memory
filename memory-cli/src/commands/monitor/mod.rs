@@ -1,7 +1,7 @@
 //! Monitoring commands: status, metrics export and retrieval telemetry.
 //!
 //! `status` reports measured values only (issue #1434); the payload types and
-//! their rendering live in [`types`], and the measurement rules in [`status`].
+//! their rendering live in `types`, and the measurement rules in `status`.
 
 use clap::Subcommand;
 

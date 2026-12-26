@@ -18,6 +18,13 @@ pub struct StorageInitResult {
     pub memory: SelfLearningMemory,
     /// Information about what storage backends are being used
     pub storage_info: StorageInfo,
+    /// Owns the temporary directory of an ephemeral redb cache.
+    ///
+    /// Declared after the memory system so it drops after the backend handles
+    /// close: dropping it removes the directory instead of leaving it behind
+    /// (issue #1445). Combinations that use an explicitly configured cache path
+    /// or no cache at all carry no directory.
+    temporary_cache: combination::TemporaryCacheDir,
 }
 
 /// Information about configured storage backends
@@ -99,14 +106,15 @@ pub async fn initialize_storage(config: &Config) -> Result<StorageInitResult> {
     storage_info.status_messages.extend(redb_messages.clone());
 
     // Determine primary and cache storage types
-    let (primary_storage, cache_storage, memory) = combination::determine_storage_combination(
-        &config,
-        turso_storage,
-        redb_storage,
-        turso_messages,
-        redb_messages,
-    )
-    .await?;
+    let (primary_storage, cache_storage, memory, temporary_cache) =
+        combination::determine_storage_combination(
+            &config,
+            turso_storage,
+            redb_storage,
+            turso_messages,
+            redb_messages,
+        )
+        .await?;
 
     storage_info.primary_storage = primary_storage;
     storage_info.cache_storage = cache_storage;
@@ -121,6 +129,7 @@ pub async fn initialize_storage(config: &Config) -> Result<StorageInitResult> {
     Ok(StorageInitResult {
         memory,
         storage_info,
+        temporary_cache,
     })
 }
 
@@ -417,3 +426,6 @@ pub(super) fn create_memory_config(config: &Config) -> MemoryConfig {
 /// Determine storage combination and create memory system
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cache_cleanup_tests;

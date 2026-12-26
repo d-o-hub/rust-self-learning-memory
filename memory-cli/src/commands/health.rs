@@ -8,7 +8,10 @@ use crate::config::Config;
 use crate::output::{Output, OutputFormat};
 
 /// Process start time, captured on first call (WG-159 / ADR-055).
-fn process_start_instant() -> Instant {
+///
+/// Shared with `monitor status`, which reports the same measured uptime
+/// (issue #1434) instead of substituting the process id.
+pub(crate) fn process_start_instant() -> Instant {
     static START: OnceLock<Instant> = OnceLock::new();
     *START.get_or_init(Instant::now)
 }

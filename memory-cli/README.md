@@ -310,6 +310,12 @@ archive before the first write and exits nonzero when a write fails.
 do-memory-cli monitor status
 ```
 
+`monitor status` reports only what the process measured: uptime is elapsed
+process time, the cache hit rate comes from the query cache, and the execution
+success rate comes from recorded executions. Values the process cannot observe
+(stored bytes, client connections) are reported as `unavailable` instead of an
+estimate, and `last_sync_timestamp` is absent until a sync has run.
+
 #### Export Metrics
 ```bash
 # Export as Prometheus format
@@ -321,12 +327,18 @@ do-memory-cli monitor export --format json
 
 ### Log Analysis (alias: `log`)
 
+Every log command reads the same selected set: the stored episodes whose
+`start_time` falls inside `--since` (`<count><unit>`, with `s`, `m`, `h`, `d`
+or `w`). `analyze` and `export` also accept `--filter`, which keeps only steps
+whose recorded result matches `all` (the default), `error` (an explicit error or
+a timeout), `success` or `timeout`. A malformed window or filter exits nonzero.
+
 #### Analyze Logs
 ```bash
 # Analyze last 24 hours
 do-memory-cli logs analyze --since 24h
 
-# Analyze with custom filter
+# Analyze the recorded failures of the last week
 do-memory-cli logs analyze --since 7d --filter "error"
 ```
 
@@ -335,9 +347,13 @@ do-memory-cli logs analyze --since 7d --filter "error"
 # Search for specific terms
 do-memory-cli logs search "authentication" --limit 20 --since 24h
 
-# Search with multiple terms
+# Search with multiple terms (every term must match the same step)
 do-memory-cli logs search "timeout connection" --since 1h
 ```
+
+`logs search` matches the query against each stored step's tool, action and
+observed result, returns the newest matches first, and reports the full match
+count before `--limit`.
 
 #### Export Logs
 ```bash

@@ -19,6 +19,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ### Fixed
+- Every log command selects records from the requested window and filter, through one shared
+  exhaustive episode enumeration (issue #1441). `--since` is parsed once as `<count><unit>`
+  and rejects a malformed value instead of widening the query; `--filter` accepts `all`,
+  `error`, `success` and `timeout` and rejects anything else; `analyze`, `stats` and `export`
+  read the same backends, so a redb-only configuration no longer reports an empty result that
+  is indistinguishable from "no data", and a storage read failure is an error.
+- `logs search` searches the stored steps instead of returning a hardcoded empty result (issue
+  #1440). Each term must appear in a step's tool, action or observed result, entries are
+  returned newest first, and `total_matches` counts the full matching set before `--limit`.
+- `logs analyze` and `logs stats` derive their fields from the observed steps (issue #1442):
+  per-tool counts, success rate and mean latency; repeated error classes with occurrence and
+  affected-episode counts; hourly buckets with per-bucket latency and success rate; and a mean
+  latency over recorded steps. A step with no recorded result is neither a success nor an
+  error, so it inflates no rate and no `error_count`.
+- Batch pattern commands validate their input before mutating anything (issue #1435): a
+  non-UUID entry in `--ids` names the offending token and exits nonzero, an absent id or an
+  unsupported variant is reported instead of being counted as updated, and `--success-rate`
+  outside `0..=1` (or `NaN`) is rejected before the counts it would corrupt are computed.
+- `pattern batch get` keeps stdout machine-readable (issue #1436): progress lines go to
+  stderr, `--format json` emits exactly one document with requested order and every missing id
+  visible, and `--format csv` writes three quoted columns with a stable variant name instead of
+  a `Debug` rendering that spanned records.
+- `pattern batch benchmark` applies the batch size it advertises (issue #1437): each phase runs
+  in `--batch-size` chunks, reports the chunk sizes it observed, and derives durations and
+  throughput from the per-chunk measurements; `--batch-size 0` fails before any row is
+  written and a completed run leaves no benchmark records behind.
+- Episode tag filters read both tag collections (issue #1432). A tag written by `episode
+  update --add-tag` now matches `episode list --tags` and `--search-fields tags|all`, context
+  tags keep matching, and an episode carrying the tag in both collections is returned once.
+- Fuzzy `episode search` ranks by match quality (issue #1431): the relevance order uses the
+  best matched-field similarity, so an older exact `database` outranks a newer `databse`,
+  while `--sort newest|oldest|duration|success` and the semantic provider order are unchanged
+  and equal scores keep a stable `(time, id)` tie-break.
+- `episode filter apply` executes the saved filter instead of printing a suggested command
+  (issue #1426): it prints the same `EpisodeListFiltered` payload as `episode list` in every
+  format, honours `--offset` and overrides the saved limit only when `--limit` is given, and
+  fails on an unknown filter name or a stored value that does not decode.
 - `episode search` reports the number of matched episodes instead of the number shown (issue
   #1429): the pipeline truncated to `--limit` before measuring, so `total_count` and the human
   header both said "1 episode" for a query that matched fifty. The matched set is now counted
@@ -37,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is how `plans/README.md` still said `v0.2.1` after the workspace moved to `0.2.2`. The
   header now names `v0.2.2` and the `v0.2.1` tag, and the check fails again on a mismatch
   with or without `rg` on PATH (LESSON-103).
+- `monitor status` reports only measured values (issue #1434). `uptime_seconds` is elapsed
+  process time instead of the process id, `cache_hit_rate` comes from the query cache and is
+  distinct from the new `execution_success_rate`, `queries_per_second` is a recorded request
+  count over the measured execution time (zero when idle), and `last_sync_timestamp` is absent
+  until a sync has run. Stored bytes and client connections are not observable from the
+  process, so they report `null` (json) and `unavailable` (human) instead of a placeholder.
 
 ## [0.2.1] - 2026-12-18
 

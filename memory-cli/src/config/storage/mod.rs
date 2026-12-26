@@ -428,7 +428,4 @@ pub(super) fn create_memory_config(config: &Config) -> MemoryConfig {
 mod tests;
 
 #[cfg(test)]
-mod test_support;
-
-#[cfg(test)]
 mod cache_cleanup_tests;

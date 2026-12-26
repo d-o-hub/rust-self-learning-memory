@@ -27,6 +27,12 @@ impl TemporaryCacheDir {
     fn none() -> Self {
         Self(None)
     }
+
+    /// Directory this guard removes on drop, once it exists.
+    #[cfg(test)]
+    pub(super) fn path(&self) -> Option<&std::path::Path> {
+        self.0.as_ref().map(tempfile::TempDir::path)
+    }
 }
 
 impl Drop for TemporaryCacheDir {
@@ -53,7 +59,7 @@ impl Drop for TemporaryCacheDir {
 async fn ephemeral_redb_cache() -> Result<(Arc<dyn StorageBackend>, TemporaryCacheDir)> {
     let temp_dir = tempfile::Builder::new()
         .prefix("memory-cli-redb-cache-")
-        .tempdir_in(std::env::temp_dir())
+        .tempdir()
         .map_err(|e| anyhow::anyhow!("Failed to create temp dir for redb cache: {}", e))?;
     ephemeral_redb_cache_at(temp_dir).await
 }

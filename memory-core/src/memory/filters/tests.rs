@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::Episode;
+use crate::search::{SearchField, SearchMode};
 use crate::types::TaskOutcome;
 use crate::types::TaskType;
 use crate::types::{ComplexityLevel, RewardScore, TaskContext};
@@ -204,4 +205,108 @@ fn test_filter_combined() {
         .build();
 
     assert!(filter.matches(&ep));
+}
+
+/// An episode carrying user-managed tags separately from its context tags.
+fn episode_with_user_tags(context_tags: Vec<&str>, user_tags: Vec<&str>) -> Episode {
+    let mut episode = create_test_episode(
+        TaskType::Debugging,
+        "web-api",
+        context_tags.into_iter().map(str::to_string).collect(),
+        true,
+        true,
+        Some(1.0),
+    );
+    episode.tags = user_tags.into_iter().map(str::to_string).collect();
+    episode
+}
+
+#[test]
+fn tag_filters_match_user_managed_tags() {
+    let episode = episode_with_user_tags(vec![], vec!["review"]);
+    let filter = EpisodeFilter::builder()
+        .with_any_tags(vec!["review".to_string()])
+        .build();
+
+    assert!(filter.matches(&episode));
+
+    let removed = episode_with_user_tags(vec![], vec![]);
+    assert!(!filter.matches(&removed), "a removed tag must not match");
+}
+
+#[test]
+fn context_tags_keep_matching_alongside_user_tags() {
+    let episode = episode_with_user_tags(vec!["bug-fix"], vec!["review"]);
+
+    assert!(
+        EpisodeFilter::builder()
+            .with_any_tags(vec!["bug-fix".to_string()])
+            .build()
+            .matches(&episode)
+    );
+    assert!(
+        EpisodeFilter::builder()
+            .with_all_tags(vec!["bug-fix".to_string(), "review".to_string()])
+            .build()
+            .matches(&episode),
+        "all-tags must see both collections"
+    );
+}
+
+#[test]
+fn a_tag_in_both_collections_still_matches_once() {
+    let episode = episode_with_user_tags(vec!["review"], vec!["review"]);
+    let filter = EpisodeFilter::builder()
+        .with_any_tags(vec!["review".to_string()])
+        .build();
+
+    assert_eq!(filter.count_matches(&[episode]), 1);
+}
+
+#[test]
+fn tag_and_all_field_searches_see_user_managed_tags() {
+    let episode = episode_with_user_tags(vec![], vec!["review"]);
+
+    for fields in [vec![SearchField::Tags], vec![SearchField::All]] {
+        let filter = EpisodeFilter::builder()
+            .search_text("review".to_string())
+            .search_fields(fields.clone())
+            .build();
+        assert!(filter.matches(&episode), "fields {fields:?}");
+    }
+}
+
+#[test]
+fn fuzzy_match_scores_rank_an_exact_hit_above_a_typo() {
+    let exact = {
+        let mut episode =
+            create_test_episode(TaskType::Debugging, "web-api", vec![], true, true, None);
+        episode.task_description = "postgres database migration".to_string();
+        episode
+    };
+    let typo = {
+        let mut episode =
+            create_test_episode(TaskType::Debugging, "web-api", vec![], true, true, None);
+        episode.task_description = "postgres databse migration".to_string();
+        episode
+    };
+    let filter = EpisodeFilter::builder()
+        .search_text("database".to_string())
+        .search_mode(SearchMode::Fuzzy { threshold: 0.8 })
+        .build();
+
+    let exact_score = filter.match_score(&exact).expect("exact match scores");
+    let typo_score = filter.match_score(&typo).expect("typo match scores");
+    assert!(exact_score > typo_score, "{exact_score} > {typo_score}");
+    assert!((exact_score - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn match_score_is_absent_without_search_text() {
+    let episode = episode_with_user_tags(vec!["review"], vec![]);
+    let filter = EpisodeFilter::builder()
+        .with_any_tags(vec!["review".to_string()])
+        .build();
+
+    assert_eq!(filter.match_score(&episode), None);
 }

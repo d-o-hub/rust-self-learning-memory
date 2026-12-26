@@ -56,7 +56,7 @@ async fn list_finds_older_matching_domain_beyond_initial_window() {
             &format!("recent task {i}"),
             "default",
             vec![],
-            base - chrono::Duration::minutes(i as i64),
+            base - chrono::Duration::minutes(i64::from(i)),
         )
         .await;
     }
@@ -535,4 +535,93 @@ async fn bounds_are_inclusive_and_omitted_sides_are_unbounded() {
     );
     assert_ne!(at_bound.to_string(), before.to_string());
     assert_ne!(after.to_string(), before.to_string());
+}
+
+/// Seed an episode whose user-managed tags are separate from its context tags.
+async fn seed_user_tagged_episode(
+    memory: &SelfLearningMemory,
+    description: &str,
+    context_tags: Vec<String>,
+    user_tags: Vec<String>,
+    start: chrono::DateTime<chrono::Utc>,
+) -> uuid::Uuid {
+    let mut episode = do_memory_core::Episode::new(
+        description.to_string(),
+        do_memory_core::types::TaskContext::default(),
+        do_memory_core::types::TaskType::Testing,
+    );
+    episode.context.tags = context_tags;
+    episode.tags = user_tags;
+    episode.start_time = start;
+    memory.update_episode_full(&episode).await.unwrap();
+    episode.episode_id
+}
+
+#[tokio::test]
+async fn tag_filter_finds_user_managed_tags_and_keeps_context_tags() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let managed = seed_user_tagged_episode(
+        &memory,
+        "tag added by episode update",
+        vec![],
+        vec!["review".to_string()],
+        base - chrono::Duration::minutes(3),
+    )
+    .await;
+    let context_only = seed_user_tagged_episode(
+        &memory,
+        "tag written into context",
+        vec!["review".to_string()],
+        vec![],
+        base - chrono::Duration::minutes(2),
+    )
+    .await;
+    seed_user_tagged_episode(
+        &memory,
+        "tag in both collections",
+        vec!["review".to_string()],
+        vec!["review".to_string()],
+        base - chrono::Duration::minutes(1),
+    )
+    .await;
+    seed_user_tagged_episode(
+        &memory,
+        "untagged",
+        vec!["other".to_string()],
+        vec!["other".to_string()],
+        base,
+    )
+    .await;
+
+    let list = prepare_list_results(
+        None,
+        None,
+        None,
+        None,
+        None,
+        EpisodeSortOrder::Oldest,
+        None,
+        Some("review".to_string()),
+        None,
+        0,
+        10,
+        &memory,
+        &Config::default(),
+    )
+    .await
+    .unwrap();
+
+    let ids: Vec<&str> = list
+        .episodes
+        .iter()
+        .map(|episode| episode.episode_id.as_str())
+        .collect();
+    assert_eq!(list.total_count, 3, "each matching episode once");
+    assert_eq!(ids.len(), 3, "a tag in both collections is not duplicated");
+    assert_eq!(
+        &ids[..2],
+        &[managed.to_string(), context_only.to_string()],
+        "user-managed and context matches both lead the oldest-first list"
+    );
 }

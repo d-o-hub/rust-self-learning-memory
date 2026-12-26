@@ -6,6 +6,8 @@ use crate::output::OutputFormat;
 use do_memory_core::EpisodeFilter;
 use do_memory_core::search::{SearchField, SearchMode};
 use do_memory_core::{Episode, SelfLearningMemory, TaskOutcome, TaskType};
+use std::collections::HashMap;
+use uuid::Uuid;
 
 /// Calculate a success score for an episode (higher = more successful)
 fn outcome_score(episode: &Episode) -> u8 {
@@ -51,9 +53,31 @@ fn build_episode_summaries(episodes: Vec<Episode>) -> Vec<EpisodeSummary> {
 
 /// Apply the requested search order over the full result set with
 /// deterministic tie-breakers so equal keys never reorder across pagination.
-fn sort_search_results(episodes: &mut [Episode], sort: SearchSortOrder) {
+///
+/// `scores` carries the per-episode match quality the lexical path measured.
+/// `relevance` ranks by it, descending, so the typo-tolerant search returns the
+/// best match instead of the newest one (issue #1431). Semantic results arrive
+/// in provider order, have no scores, and are left untouched.
+fn sort_search_results(
+    episodes: &mut [Episode],
+    sort: SearchSortOrder,
+    scores: Option<&HashMap<Uuid, f64>>,
+) {
     match sort {
-        SearchSortOrder::Relevance => {}
+        SearchSortOrder::Relevance => {
+            let Some(scores) = scores else {
+                return;
+            };
+            episodes.sort_by(|a, b| {
+                let score_a = scores.get(&a.episode_id).copied().unwrap_or(0.0);
+                let score_b = scores.get(&b.episode_id).copied().unwrap_or(0.0);
+                score_b
+                    .partial_cmp(&score_a)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| b.start_time.cmp(&a.start_time))
+                    .then_with(|| b.episode_id.cmp(&a.episode_id))
+            });
+        }
         SearchSortOrder::Newest => {
             episodes.sort_by(|a, b| {
                 b.start_time
@@ -89,6 +113,13 @@ fn sort_search_results(episodes: &mut [Episode], sort: SearchSortOrder) {
     }
 }
 
+/// Candidates for the final ranking, with the match quality the lexical path
+/// measured. Semantic results carry no score: their provider defines the order.
+struct SearchCandidates {
+    episodes: Vec<Episode>,
+    scores: Option<HashMap<Uuid, f64>>,
+}
+
 #[expect(clippy::too_many_arguments)]
 /// Fetch every candidate matching the query and metadata filters without an
 /// early limit; the caller sorts and truncates. Semantic search stays bounded
@@ -105,7 +136,7 @@ async fn collect_matching_episodes(
     parsed_task_type: Option<TaskType>,
     memory: &SelfLearningMemory,
     config: &Config,
-) -> anyhow::Result<Vec<Episode>> {
+) -> anyhow::Result<SearchCandidates> {
     if semantic {
         crate::commands::embedding::activate_configured_semantic_service(memory, config).await?;
         let semantic_service = memory
@@ -130,7 +161,10 @@ async fn collect_matching_episodes(
         if let Some(expected_type) = parsed_task_type {
             candidates.retain(|episode| episode.task_type == expected_type);
         }
-        Ok(candidates)
+        Ok(SearchCandidates {
+            episodes: candidates,
+            scores: None,
+        })
     } else {
         // Build filter with search mode
         let mut filter_builder = EpisodeFilter::builder().search_text(query.clone());
@@ -184,7 +218,21 @@ async fn collect_matching_episodes(
         }
 
         let filter = filter_builder.build();
-        Ok(memory.list_episodes_filtered(filter, None, None).await?)
+        let episodes = memory
+            .list_episodes_filtered(filter.clone(), None, None)
+            .await?;
+        let scores = episodes
+            .iter()
+            .filter_map(|episode| {
+                filter
+                    .match_score(episode)
+                    .map(|score| (episode.episode_id, score))
+            })
+            .collect();
+        Ok(SearchCandidates {
+            episodes,
+            scores: Some(scores),
+        })
     }
 }
 
@@ -205,7 +253,7 @@ async fn prepare_search_results(
     memory: &SelfLearningMemory,
     config: &Config,
 ) -> anyhow::Result<EpisodeList> {
-    let mut episodes = collect_matching_episodes(
+    let candidates = collect_matching_episodes(
         query,
         semantic,
         fuzzy,
@@ -218,7 +266,11 @@ async fn prepare_search_results(
         config,
     )
     .await?;
-    sort_search_results(&mut episodes, sort);
+    let SearchCandidates {
+        mut episodes,
+        scores,
+    } = candidates;
+    sort_search_results(&mut episodes, sort, scores.as_ref());
     // Count the matched set before the display limit: `list` reports the same
     // way, and a limited search must still say how many episodes matched. On the
     // semantic path the pool is already bounded by `MAX_SEARCH_LIMIT`, so this

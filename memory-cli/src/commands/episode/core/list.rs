@@ -11,10 +11,18 @@ use do_memory_core::TaskOutcome as CoreTaskOutcome;
 use super::types::TaskOutcome as CliTaskOutcome;
 
 /// Maximum allowed limit for episode list operations
-const MAX_LIST_LIMIT: usize = 1000;
+pub(super) const MAX_LIST_LIMIT: usize = 1000;
 
 /// Minimum allowed limit for episode list operations
-const MIN_LIST_LIMIT: usize = 1;
+pub(super) const MIN_LIST_LIMIT: usize = 1;
+
+/// Limit applied when neither the command line nor a saved filter names one.
+pub(super) const DEFAULT_LIST_LIMIT: usize = 10;
+
+/// Keep a requested limit inside the range the list pipeline supports.
+pub(super) fn clamp_list_limit(limit: usize) -> usize {
+    limit.clamp(MIN_LIST_LIMIT, MAX_LIST_LIMIT)
+}
 
 /// Lower-case label of the CLI outcome choice, matching the `--outcome` flag
 /// spelling so the applied-filter echo and the filter itself cannot drift.
@@ -115,7 +123,10 @@ fn validate_date_range(
 #[expect(clippy::too_many_arguments)]
 /// Fetch the complete matching set, apply every filter first, then sort and
 /// paginate so ordering and offsets act on the full set rather than a window.
-async fn prepare_list_results(
+///
+/// Shared with `episode filter apply`, so a saved filter returns exactly what
+/// the equivalent `episode list` invocation returns (issue #1426).
+pub(super) async fn prepare_list_results(
     task_type: Option<String>,
     status: Option<super::types::EpisodeStatus>,
     semantic_search: Option<String>,
@@ -192,13 +203,19 @@ async fn prepare_list_results(
     }
 
     if let Some(tag_str) = &tags {
-        let tag_list: Vec<String> = tag_str.split(',').map(|s| s.trim().to_string()).collect();
+        let tag_list: Vec<String> = tag_str
+            .split(',')
+            .map(|s| s.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
         episodes.retain(|episode| {
-            let episode_tags: &Vec<String> = &episode.context.tags;
-            tag_list.iter().any(|t| {
-                episode_tags
+            tag_list.iter().any(|tag| {
+                episode
+                    .context
+                    .tags
                     .iter()
-                    .any(|et| et.to_lowercase() == t.to_lowercase())
+                    .chain(episode.tags.iter())
+                    .any(|stored| stored.to_lowercase() == *tag)
             })
         });
     }
@@ -303,7 +320,7 @@ pub async fn list_episodes(
     }
 
     // Clamp limit to prevent resource exhaustion BEFORE any operations
-    limit = limit.clamp(MIN_LIST_LIMIT, MAX_LIST_LIMIT);
+    limit = clamp_list_limit(limit);
 
     let filtered_list = prepare_list_results(
         task_type,

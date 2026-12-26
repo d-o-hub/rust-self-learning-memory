@@ -1,6 +1,9 @@
 //! Filter management command implementation
 
-use super::types::{FilterCommands, SavedFilter};
+use super::list::{DEFAULT_LIST_LIMIT, clamp_list_limit, prepare_list_results};
+use super::types::{
+    EpisodeSortOrder, EpisodeStatus, FilterCommands, SavedFilter, TaskOutcome as CliTaskOutcome,
+};
 use crate::config::Config;
 use crate::output::OutputFormat;
 use do_memory_core::SelfLearningMemory;
@@ -99,9 +102,9 @@ fn preview_filter_delete(filter_dir: &Path, name: &str) -> PathBuf {
 
 pub async fn handle_filter_command(
     command: FilterCommands,
-    #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _memory: &SelfLearningMemory,
-    #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _config: &Config,
-    #[cfg_attr(not(feature = "turso"), allow(unused_variables))] _format: OutputFormat,
+    memory: &SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
     dry_run: bool,
 ) -> anyhow::Result<()> {
     let filter_dir = get_filter_path();
@@ -210,7 +213,7 @@ pub async fn handle_filter_command(
         FilterCommands::Apply {
             filter_name,
             limit,
-            offset: _,
+            offset,
         } => {
             let filters = load_filters(&filter_dir);
             let filter = filters
@@ -218,70 +221,92 @@ pub async fn handle_filter_command(
                 .find(|f| f.name == filter_name)
                 .ok_or_else(|| anyhow::anyhow!("Filter '{}' not found", filter_name))?;
 
-            println!("Applying filter '{}':", filter_name);
-            if let Some(task_type) = &filter.task_type {
-                println!("  --task-type {}", task_type);
-            }
-            if let Some(status) = &filter.status {
-                println!("  --status {}", status.to_lowercase());
-            }
-            if let Some(since) = &filter.since {
-                println!("  --since {}", since);
-            }
-            if let Some(until) = &filter.until {
-                println!("  --until {}", until);
-            }
-            if let Some(domain) = &filter.domain {
-                println!("  --domain {}", domain);
-            }
-            if let Some(tags) = &filter.tags {
-                println!("  --tags {}", tags);
-            }
-            if let Some(outcome) = &filter.outcome {
-                println!("  --outcome {}", outcome.to_lowercase());
-            }
-            if let Some(l) = limit.or(filter.limit) {
-                println!("  --limit {}", l);
-            }
-            println!("\nTo use this filter, run:");
-            println!(
-                "  memory-cli episode list {}",
-                build_filter_args(filter, limit)
-            );
-            Ok(())
+            apply_saved_filter(filter, limit, offset, memory, config, format).await
         }
     }
 }
 
-fn build_filter_args(filter: &SavedFilter, override_limit: Option<usize>) -> String {
-    let mut args = Vec::new();
+/// Run a saved filter and print the same payload `episode list` prints.
+///
+/// The saved values are decoded through their enums, so a name that does not
+/// decode is an error instead of an unfiltered success, and an explicit
+/// `--limit` overrides the saved one (issue #1426).
+async fn apply_saved_filter(
+    filter: &SavedFilter,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    memory: &SelfLearningMemory,
+    config: &Config,
+    format: OutputFormat,
+) -> anyhow::Result<()> {
+    let list = saved_filter_results(filter, limit, offset, memory, config).await?;
+    format.print_output(&list)?;
+    Ok(())
+}
 
-    if let Some(task_type) = &filter.task_type {
-        args.push(format!("--task-type {}", task_type));
-    }
-    if let Some(status) = &filter.status {
-        args.push(format!("--status {}", status.to_lowercase()));
-    }
-    if let Some(since) = &filter.since {
-        args.push(format!("--since {}", since));
-    }
-    if let Some(until) = &filter.until {
-        args.push(format!("--until {}", until));
-    }
-    if let Some(domain) = &filter.domain {
-        args.push(format!("--domain {}", domain));
-    }
-    if let Some(tags) = &filter.tags {
-        args.push(format!("--tags {}", tags));
-    }
-    if let Some(outcome) = &filter.outcome {
-        args.push(format!("--outcome {}", outcome.to_lowercase()));
-    }
-    if let Some(limit) = override_limit.or(filter.limit) {
-        args.push(format!("--limit {}", limit));
-    }
+/// Execute a saved filter through the shared list pipeline.
+async fn saved_filter_results(
+    filter: &SavedFilter,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    memory: &SelfLearningMemory,
+    config: &Config,
+) -> anyhow::Result<super::types::EpisodeListFiltered> {
+    let status = filter.status.as_deref().map(parse_status).transpose()?;
+    let outcome = filter.outcome.as_deref().map(parse_outcome).transpose()?;
+    let limit = clamp_list_limit(limit.or(filter.limit).unwrap_or(DEFAULT_LIST_LIMIT));
 
-    args.join(" ")
+    prepare_list_results(
+        filter.task_type.clone(),
+        status,
+        None,
+        filter.since.clone(),
+        filter.until.clone(),
+        EpisodeSortOrder::Newest,
+        filter.domain.clone(),
+        filter.tags.clone(),
+        outcome,
+        offset.unwrap_or(0),
+        limit,
+        memory,
+        config,
+    )
+    .await
+}
+
+/// Decode a stored `--status` name into the choice it was saved from.
+///
+/// The value is stored as the enum's own name (`InProgress`), which clap does
+/// not accept, so it is decoded here rather than lowercased into `inprogress`.
+fn parse_status(stored: &str) -> anyhow::Result<EpisodeStatus> {
+    match normalize_enum_name(stored).as_str() {
+        "inprogress" => Ok(EpisodeStatus::InProgress),
+        "completed" => Ok(EpisodeStatus::Completed),
+        _ => Err(anyhow::anyhow!(
+            "Saved filter has unknown status '{stored}'; expected InProgress or Completed"
+        )),
+    }
+}
+
+/// Decode a stored `--outcome` name into the choice it was saved from.
+fn parse_outcome(stored: &str) -> anyhow::Result<CliTaskOutcome> {
+    match normalize_enum_name(stored).as_str() {
+        "success" => Ok(CliTaskOutcome::Success),
+        "partialsuccess" => Ok(CliTaskOutcome::PartialSuccess),
+        "failure" => Ok(CliTaskOutcome::Failure),
+        _ => Err(anyhow::anyhow!(
+            "Saved filter has unknown outcome '{stored}'; expected Success, PartialSuccess or Failure"
+        )),
+    }
+}
+
+/// Lowercase a stored enum name, dropping the separators clap accepts.
+fn normalize_enum_name(stored: &str) -> String {
+    stored
+        .chars()
+        .filter(|c| *c != '-' && *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 #[cfg(test)]

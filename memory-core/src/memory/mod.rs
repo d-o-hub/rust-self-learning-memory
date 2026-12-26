@@ -52,6 +52,8 @@ pub mod checkpoint;
 mod completion;
 mod completion_embedding;
 mod completion_receipt;
+pub(crate) mod durable_write_barrier;
+pub mod durable_write_config;
 pub mod durable_write_queue;
 pub mod embedding_activation;
 mod episode;

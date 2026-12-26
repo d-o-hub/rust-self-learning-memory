@@ -15,8 +15,15 @@
 //! silently dropping writes. Retried batches are idempotent (`INSERT OR
 //! REPLACE`), so retries cannot create duplicate episodes.
 
+use super::durable_write_config::MAX_RETAINED_FAILURES;
+pub use super::durable_write_config::{
+    DEFAULT_WRITE_BATCH_SIZE, DEFAULT_WRITE_MAX_RETRIES, DEFAULT_WRITE_POLL_INTERVAL_MS,
+    DEFAULT_WRITE_QUEUE_SIZE, DEFAULT_WRITE_RETRY_BASE_DELAY_MS, DEFAULT_WRITE_RETRY_MAX_DELAY_MS,
+    WriteQueueConfig, WriteQueueStats,
+};
 use crate::Episode;
 use crate::error::{Error, Result};
+use crate::memory::durable_write_barrier::WriteBarrier;
 use crate::memory::op_journal::SharedJournal;
 use crate::storage::StorageBackend;
 use std::collections::VecDeque;
@@ -29,70 +36,6 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::sleep;
 use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
-
-/// Default maximum queued episodes before backpressure rejects writes.
-pub const DEFAULT_WRITE_QUEUE_SIZE: usize = 1000;
-/// Default episodes per transactional batch commit.
-pub const DEFAULT_WRITE_BATCH_SIZE: usize = 50;
-/// Default worker poll interval (ms) when the queue is empty.
-pub const DEFAULT_WRITE_POLL_INTERVAL_MS: u64 = 100;
-/// Default maximum batch retries before a write is declared permanently failed.
-pub const DEFAULT_WRITE_MAX_RETRIES: u32 = 3;
-/// Default base retry delay (ms); doubled per attempt up to the max.
-pub const DEFAULT_WRITE_RETRY_BASE_DELAY_MS: u64 = 100;
-/// Default maximum retry delay (ms).
-pub const DEFAULT_WRITE_RETRY_MAX_DELAY_MS: u64 = 5000;
-/// Maximum permanently-failed episode IDs retained for operator inspection.
-const MAX_RETAINED_FAILURES: usize = 256;
-
-/// Configuration for the background durable-write queue.
-#[derive(Debug, Clone)]
-pub struct WriteQueueConfig {
-    /// Maximum queued episodes (0 = unlimited). Full queues reject writes.
-    pub max_queue_size: usize,
-    /// Episodes per transactional batch commit.
-    pub batch_size: usize,
-    /// Worker poll interval when the queue is empty (milliseconds).
-    pub poll_interval_ms: u64,
-    /// Maximum batch retries before permanent failure.
-    pub max_retries: u32,
-    /// Base retry delay (milliseconds, doubled per attempt).
-    pub retry_base_delay_ms: u64,
-    /// Maximum retry delay (milliseconds).
-    pub retry_max_delay_ms: u64,
-}
-
-impl Default for WriteQueueConfig {
-    fn default() -> Self {
-        Self {
-            max_queue_size: DEFAULT_WRITE_QUEUE_SIZE,
-            batch_size: DEFAULT_WRITE_BATCH_SIZE,
-            poll_interval_ms: DEFAULT_WRITE_POLL_INTERVAL_MS,
-            max_retries: DEFAULT_WRITE_MAX_RETRIES,
-            retry_base_delay_ms: DEFAULT_WRITE_RETRY_BASE_DELAY_MS,
-            retry_max_delay_ms: DEFAULT_WRITE_RETRY_MAX_DELAY_MS,
-        }
-    }
-}
-
-/// Snapshot of durable-write queue operations.
-#[derive(Debug, Clone, Default)]
-pub struct WriteQueueStats {
-    /// Total episodes accepted into the queue.
-    pub total_enqueued: u64,
-    /// Total episodes acknowledged by the durable backend.
-    pub total_written: u64,
-    /// Total episodes declared permanently failed.
-    pub total_failed: u64,
-    /// Total episodes requeued after a failed batch attempt.
-    pub total_retried: u64,
-    /// Episodes currently waiting (excludes the in-flight batch).
-    pub current_depth: usize,
-    /// Age of the oldest waiting write in milliseconds (0 when empty).
-    pub oldest_enqueued_age_ms: u64,
-    /// Permanently-failed episode IDs, oldest first (capped).
-    pub failed_episode_ids: Vec<Uuid>,
-}
 
 /// One queued durable write with its retry state.
 struct QueuedWrite {
@@ -114,6 +57,9 @@ pub struct DurableWriteQueue {
     /// Batches popped but not yet acknowledged (for accurate drain waits).
     in_flight: Arc<AtomicUsize>,
     shutdown: Arc<RwLock<bool>>,
+    /// Per-id write tracking, so a deletion can order itself after the writes
+    /// already queued for that episode (issue #1417).
+    barrier: Arc<WriteBarrier>,
 }
 
 impl DurableWriteQueue {
@@ -132,7 +78,26 @@ impl DurableWriteQueue {
             stats: Arc::new(RwLock::new(WriteQueueStats::default())),
             in_flight: Arc::new(AtomicUsize::new(0)),
             shutdown: Arc::new(RwLock::new(false)),
+            barrier: Arc::new(WriteBarrier::default()),
         }
+    }
+
+    /// Mark `episode_id` as deleted and wait for its queued writes to settle.
+    ///
+    /// Call this before deleting the episode from the durable backend: the
+    /// tombstone rejects a stale re-enqueue, and the wait guarantees the row the
+    /// deletion removes is the last one written for that id (issue #1417). Only
+    /// this id is waited on; queued writes for other episodes keep draining.
+    pub async fn begin_deletion(&self, episode_id: Uuid) {
+        self.barrier.begin_deletion(episode_id).await;
+    }
+
+    /// Lift the tombstone recorded by [`begin_deletion`](Self::begin_deletion).
+    ///
+    /// Call this when the deletion failed: the episode still exists in a tier, so
+    /// a later completion for it must still be persisted.
+    pub async fn abort_deletion(&self, episode_id: Uuid) {
+        self.barrier.abort_deletion(episode_id).await;
     }
 
     /// Enqueue a completed episode for background durable persistence.
@@ -150,8 +115,21 @@ impl DurableWriteQueue {
     /// completion, never as a silent drop.
     #[instrument(skip(self, episode), fields(episode_id = %episode.episode_id))]
     pub async fn enqueue_episode(&self, episode: Episode) -> Result<()> {
-        let mut queue = self.queue.lock().await;
         let id = episode.episode_id;
+        if self.barrier.is_deleted(id).await {
+            // A write for an already-deleted episode is stale: queueing it would
+            // upsert the row back after the deletion reported success
+            // (issue #1417). Rejected, not silently lost: nothing was accepted.
+            info!(
+                episode_id = %id,
+                "Rejected durable write for a deleted episode"
+            );
+            let mut stats = self.stats.write().await;
+            stats.total_rejected_after_deletion += 1;
+            return Ok(());
+        }
+
+        let mut queue = self.queue.lock().await;
         // Coalesce: drop any still-waiting write for this episode. An
         // in-flight batch already popped keeps its copy; the requeued newer
         // state persists right after, preserving final-state correctness.
@@ -178,6 +156,7 @@ impl DurableWriteQueue {
         });
         let depth = queue.len();
         drop(queue);
+        self.barrier.track(id).await;
 
         let mut stats = self.stats.write().await;
         stats.total_enqueued += 1;
@@ -199,8 +178,12 @@ impl DurableWriteQueue {
         let stats = Arc::clone(&self.stats);
         let in_flight = Arc::clone(&self.in_flight);
         let shutdown = Arc::clone(&self.shutdown);
+        let barrier = Arc::clone(&self.barrier);
         tokio::spawn(async move {
-            Self::worker_loop(config, queue, turso, journal, stats, in_flight, shutdown).await;
+            Self::worker_loop(
+                config, queue, turso, journal, stats, in_flight, shutdown, barrier,
+            )
+            .await;
         });
     }
 
@@ -214,6 +197,7 @@ impl DurableWriteQueue {
         stats: Arc<RwLock<WriteQueueStats>>,
         in_flight: Arc<AtomicUsize>,
         shutdown: Arc<RwLock<bool>>,
+        barrier: Arc<WriteBarrier>,
     ) {
         let poll_interval = Duration::from_millis(config.poll_interval_ms);
         loop {
@@ -227,15 +211,43 @@ impl DurableWriteQueue {
                 }
             }
 
-            let batch = Self::pop_batch(&config, &queue, &stats).await;
+            let batch =
+                Self::drop_deleted_writes(&barrier, Self::pop_batch(&config, &queue, &stats).await)
+                    .await;
             if batch.is_empty() {
                 sleep(poll_interval).await;
                 continue;
             }
             in_flight.store(batch.len(), Ordering::SeqCst);
-            Self::write_batch(&config, &turso, &journal, &stats, &queue, batch).await;
+            Self::write_batch(&config, &turso, &journal, &stats, &queue, batch, &barrier).await;
             in_flight.store(0, Ordering::SeqCst);
         }
+    }
+
+    /// Drop queued writes whose episode was deleted while they waited.
+    ///
+    /// Such a write must never reach the backend - it would upsert the row back
+    /// after the deletion succeeded - and its id must settle so the waiting
+    /// deletion can proceed (issue #1417).
+    async fn drop_deleted_writes(
+        barrier: &WriteBarrier,
+        batch: Vec<QueuedWrite>,
+    ) -> Vec<QueuedWrite> {
+        let deleted = barrier.deleted_ids().await;
+        let mut kept = Vec::with_capacity(batch.len());
+        for write in batch {
+            let id = write.episode.episode_id;
+            if deleted.contains(&id) {
+                debug!(
+                    episode_id = %id,
+                    "Dropped queued durable write for a deleted episode"
+                );
+                barrier.settle(id).await;
+            } else {
+                kept.push(write);
+            }
+        }
+        kept
     }
 
     /// Pop up to `batch_size` writes, oldest first.
@@ -269,6 +281,7 @@ impl DurableWriteQueue {
         stats: &RwLock<WriteQueueStats>,
         queue: &Arc<Mutex<VecDeque<QueuedWrite>>>,
         mut batch: Vec<QueuedWrite>,
+        barrier: &WriteBarrier,
     ) {
         let episodes: Vec<Episode> = batch.iter().map(|w| w.episode.clone()).collect();
         let ids: Vec<Uuid> = batch.iter().map(|w| w.episode.episode_id).collect();
@@ -276,6 +289,11 @@ impl DurableWriteQueue {
             Ok(()) => {
                 let op_id = Uuid::new_v4();
                 journal.record_durable_write_successes(op_id, &ids).await;
+                // The rows are durable: any deletion waiting on these ids may
+                // proceed (issue #1417).
+                for id in &ids {
+                    barrier.settle(*id).await;
+                }
                 let mut stats = stats.write().await;
                 stats.total_written += batch.len() as u64;
                 info!(
@@ -306,6 +324,11 @@ impl DurableWriteQueue {
                     journal
                         .record_durable_write_failures(op_id, &failures)
                         .await;
+                    // Parked permanently: nothing further will be written for
+                    // these ids, so a waiting deletion must not block on them.
+                    for (id, _) in &failures {
+                        barrier.settle(*id).await;
+                    }
                     let mut stats = stats.write().await;
                     stats.total_failed += permanent.len() as u64;
                     for (id, _) in &failures {
@@ -443,7 +466,7 @@ impl super::SelfLearningMemory {
     /// and stores synchronously otherwise. Resolves to `Ok(())` when no
     /// Turso backend is configured. Queue backpressure surfaces as an
     /// explicit error, never a silent drop.
-    pub(super) async fn store_episode_durable(&self, episode: &crate::Episode) -> Result<()> {
+    pub(crate) async fn store_episode_durable(&self, episode: &crate::Episode) -> Result<()> {
         match (&self.turso_storage, &self.durable_write_queue) {
             (Some(_), Some(write_queue)) => write_queue.enqueue_episode(episode.clone()).await,
             (Some(turso), None) => turso.store_episode(episode).await,

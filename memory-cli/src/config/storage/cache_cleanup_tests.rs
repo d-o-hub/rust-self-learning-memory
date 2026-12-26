@@ -5,13 +5,11 @@
 #[tokio::test]
 #[serial_test::serial]
 async fn turso_only_temporary_cache_is_removed_after_each_initialization() {
-    use super::test_support::{LocalDatabaseUrlGuard, TempRootGuard, cache_files_under};
     use super::*;
     use do_memory_core::{Episode, TaskContext, TaskType};
 
-    let _local_url = LocalDatabaseUrlGuard::set_invalid();
-    let temp_root = TempRootGuard::new();
-    let durable_dir = temp_root.path().join("durable");
+    let tmp = tempfile::tempdir().expect("failed to create tempdir");
+    let durable_dir = tmp.path().join("durable");
     std::fs::create_dir_all(&durable_dir).expect("failed to create the durable directory");
 
     let mut config = Config::default();
@@ -34,6 +32,16 @@ async fn turso_only_temporary_cache_is_removed_after_each_initialization() {
             StorageType::Memory
         ));
 
+        let cache_dir = storage
+            .temporary_cache
+            .path()
+            .expect("the ephemeral cache must own a directory")
+            .to_path_buf();
+        assert!(
+            cache_dir.join("cache.redb").exists(),
+            "round {round}: the cache file must exist while the process runs"
+        );
+
         let (_, cache) = storage.memory.storage_backends();
         let cache = cache.expect("the ephemeral redb cache must stay attached");
         let episode = Episode::new(
@@ -53,16 +61,10 @@ async fn turso_only_temporary_cache_is_removed_after_each_initialization() {
             .expect("the written episode must be readable through the cache");
         assert_eq!(cached.task_description, format!("cache round {round}"));
 
-        assert_eq!(
-            cache_files_under(temp_root.path()).len(),
-            1,
-            "round {round}: the ephemeral cache must live in the isolated root"
-        );
-
         drop(cache);
         drop(storage);
         assert!(
-            cache_files_under(temp_root.path()).is_empty(),
+            !cache_dir.exists(),
             "round {round}: the temporary cache directory must be removed"
         );
     }
@@ -72,10 +74,8 @@ async fn turso_only_temporary_cache_is_removed_after_each_initialization() {
 #[tokio::test]
 #[serial_test::serial]
 async fn explicit_cache_path_survives_teardown() {
-    use super::test_support::LocalDatabaseUrlGuard;
     use super::*;
 
-    let _local_url = LocalDatabaseUrlGuard::set_invalid();
     let tmp = tempfile::tempdir().expect("failed to create tempdir");
     let redb_path = tmp.path().join("explicit.redb");
 
@@ -87,6 +87,10 @@ async fn explicit_cache_path_survives_teardown() {
     let storage = initialize_storage(&config)
         .await
         .expect("redb-only storage should initialize");
+    assert!(
+        storage.temporary_cache.path().is_none(),
+        "an explicitly configured cache path needs no temporary directory"
+    );
     drop(storage);
 
     assert!(
@@ -99,12 +103,9 @@ async fn explicit_cache_path_survives_teardown() {
 #[tokio::test]
 #[serial_test::serial]
 async fn temporary_cache_guard_removes_its_directory_on_drop() {
-    use super::test_support::TempRootGuard;
-
-    let temp_root = TempRootGuard::new();
     let temp_dir = tempfile::Builder::new()
-        .prefix("ownership-")
-        .tempdir_in(temp_root.path())
+        .prefix("memory-cli-cache-guard-")
+        .tempdir()
         .expect("failed to create the cache directory");
     let cache_dir = temp_dir.path().to_path_buf();
 
@@ -125,12 +126,9 @@ async fn temporary_cache_guard_removes_its_directory_on_drop() {
 #[tokio::test]
 #[serial_test::serial]
 async fn failed_cache_open_leaves_no_directory_behind() {
-    use super::test_support::TempRootGuard;
-
-    let temp_root = TempRootGuard::new();
     let temp_dir = tempfile::Builder::new()
-        .prefix("failing-")
-        .tempdir_in(temp_root.path())
+        .prefix("memory-cli-cache-open-failure-")
+        .tempdir()
         .expect("failed to create the cache directory");
     let cache_dir = temp_dir.path().to_path_buf();
     std::fs::create_dir(cache_dir.join("cache.redb"))

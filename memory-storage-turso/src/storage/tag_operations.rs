@@ -5,7 +5,7 @@
 
 use crate::storage::transaction_scope::transactional;
 use crate::{Error, Result};
-use do_memory_core::apply_query_limit;
+use do_memory_core::{Episode, apply_query_limit};
 use libsql::Connection;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -20,6 +20,60 @@ pub struct TagStats {
     pub usage_count: i64,
     pub first_used: i64,
     pub last_used: i64,
+}
+
+/// Replace an episode's tags with `tags`, inside the caller's transaction.
+///
+/// Deletes every existing row for the episode and inserts the new set (plus the
+/// `tag_metadata` counters), leaving transaction control to the caller: episode
+/// writes run this in the same transaction that commits the episode row and its
+/// revision, so a failing tag write rolls all three back (issue #1418, mirroring
+/// #1088's rollback contract for the standalone helper).
+///
+/// An empty `tags` slice therefore *clears* the tag set - a successful episode
+/// write always defines the complete set.
+///
+/// Note: a duplicated tag in `tags` violates the `episode_tags` primary key and
+/// fails the whole replacement; callers pass the tag set of one episode, so
+/// duplicates are treated as invalid input rather than silently deduplicated.
+pub(crate) async fn replace_episode_tags(
+    conn: &Connection,
+    episode_id: &Uuid,
+    tags: &[String],
+) -> Result<()> {
+    let episode_id_str = episode_id.to_string();
+
+    conn.execute(
+        "DELETE FROM episode_tags WHERE episode_id = ?",
+        libsql::params![episode_id_str.clone()],
+    )
+    .await
+    .map_err(|e| Error::Storage(format!("Failed to delete existing tags: {}", e)))?;
+
+    let now = chrono::Utc::now().timestamp();
+    for tag in tags {
+        conn.execute(
+            "INSERT INTO episode_tags (episode_id, tag, created_at) VALUES (?, ?, ?)",
+            libsql::params![episode_id_str.clone(), tag.clone(), now],
+        )
+        .await
+        .map_err(|e| Error::Storage(format!("Failed to insert tag: {}", e)))?;
+
+        conn.execute(
+            r#"
+                INSERT INTO tag_metadata (tag, usage_count, first_used, last_used)
+                VALUES (?, 1, ?, ?)
+                ON CONFLICT(tag) DO UPDATE SET
+                    usage_count = usage_count + 1,
+                    last_used = ?
+                "#,
+            libsql::params![tag.clone(), now, now, now],
+        )
+        .await
+        .map_err(|e| Error::Storage(format!("Failed to update tag metadata: {}", e)))?;
+    }
+
+    Ok(())
 }
 
 /// Save tags for an episode (replaces existing tags)
@@ -43,46 +97,7 @@ pub async fn save_episode_tags(
     episode_id: &Uuid,
     tags: &[String],
 ) -> Result<()> {
-    let episode_id_str = episode_id.to_string();
-
-    transactional(conn, async {
-        // Delete existing tags
-        conn.execute(
-            "DELETE FROM episode_tags WHERE episode_id = ?",
-            libsql::params![episode_id_str.clone()],
-        )
-        .await
-        .map_err(|e| Error::Storage(format!("Failed to delete existing tags: {}", e)))?;
-
-        // Insert new tags and update metadata
-        let now = chrono::Utc::now().timestamp();
-        for tag in tags {
-            // Insert tag association
-            conn.execute(
-                "INSERT INTO episode_tags (episode_id, tag, created_at) VALUES (?, ?, ?)",
-                libsql::params![episode_id_str.clone(), tag.clone(), now],
-            )
-            .await
-            .map_err(|e| Error::Storage(format!("Failed to insert tag: {}", e)))?;
-
-            // Update tag metadata (insert or update)
-            conn.execute(
-                r#"
-                    INSERT INTO tag_metadata (tag, usage_count, first_used, last_used)
-                    VALUES (?, 1, ?, ?)
-                    ON CONFLICT(tag) DO UPDATE SET
-                        usage_count = usage_count + 1,
-                        last_used = ?
-                    "#,
-                libsql::params![tag.clone(), now, now, now],
-            )
-            .await
-            .map_err(|e| Error::Storage(format!("Failed to update tag metadata: {}", e)))?;
-        }
-
-        Ok(())
-    })
-    .await
+    transactional(conn, replace_episode_tags(conn, episode_id, tags)).await
 }
 
 /// Get all tags for an episode
@@ -112,6 +127,76 @@ pub async fn get_episode_tags(conn: &Connection, episode_id: &Uuid) -> Result<Ve
     }
 
     Ok(tags)
+}
+
+/// Tags for every requested episode id, keyed by id.
+///
+/// One bounded query per chunk of ids (the SQLite variable limit is 999, and a
+/// modification page may hold up to 1000 episodes), so paged and batch reads
+/// hydrate tags without one round trip per episode (issue #1419).
+///
+/// Ids without tags are absent from the map. A tag-read failure is returned as an
+/// error: an empty tag set must never stand in for a failed read.
+pub(crate) async fn episode_tags_for_ids(
+    conn: &Connection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<String>>> {
+    const MAX_IDS_PER_QUERY: usize = 500;
+
+    let mut tags_by_id: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for chunk in ids.chunks(MAX_IDS_PER_QUERY) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT episode_id, tag FROM episode_tags WHERE episode_id IN ({placeholders}) ORDER BY episode_id, tag"
+        );
+        let params: Vec<libsql::Value> = chunk
+            .iter()
+            .map(|id| libsql::Value::Text(id.to_string()))
+            .collect();
+
+        let mut rows = conn
+            .query(&sql, libsql::params_from_iter(params))
+            .await
+            .map_err(|e| Error::Storage(format!("Failed to query episode tags: {}", e)))?;
+
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| Error::Storage(format!("Failed to fetch episode tag row: {}", e)))?
+        {
+            let episode_id: String = row
+                .get(0)
+                .map_err(|e| Error::Storage(format!("Failed to read tag episode id: {}", e)))?;
+            let tag: String = row
+                .get(1)
+                .map_err(|e| Error::Storage(format!("Failed to read tag: {}", e)))?;
+            let episode_id = Uuid::parse_str(&episode_id).map_err(|e| {
+                Error::Storage(format!(
+                    "Failed to parse tag episode id '{}': {}",
+                    episode_id, e
+                ))
+            })?;
+            tags_by_id.entry(episode_id).or_default().push(tag);
+        }
+    }
+
+    Ok(tags_by_id)
+}
+
+/// Assign every episode's normalized tags in place (issue #1419).
+///
+/// One bounded lookup for the whole slice, then a per-episode assignment, so a
+/// page or batch read costs the same number of queries regardless of its size.
+pub(crate) async fn hydrate_episode_tags(
+    conn: &Connection,
+    episodes: &mut [Episode],
+) -> Result<()> {
+    let ids: Vec<Uuid> = episodes.iter().map(|episode| episode.episode_id).collect();
+    let mut tags_by_id = episode_tags_for_ids(conn, &ids).await?;
+    for episode in episodes.iter_mut() {
+        episode.tags = tags_by_id.remove(&episode.episode_id).unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// Delete specific tags from an episode

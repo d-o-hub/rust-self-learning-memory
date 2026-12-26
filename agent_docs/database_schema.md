@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS episodes (
 );
 ```
 
+**Episode persistence contract (issues #1418-#1420).** The single-row and batch
+writers commit the episode row, its `episode_revisions` watermark and its
+normalized `episode_tags` rows in one transaction, so a successful write defines
+the complete tag set (an empty list clears it) and a failing tag write rolls the
+row and its revision back with it. `applied_patterns` and `salient_features` are
+columns on `episodes`: rows written before those columns existed (missing value
+or `NULL`) decode to "no applications" and "no features" instead of failing.
+Every read path that returns episodes — direct read, batch read, and the
+modification-ordered pages that feed `storage sync` and backup export — hydrates
+the normalized tags and the evidence, and a tag-read failure is an error rather
+than an empty tag set.
+
 ### Steps Table
 ```sql
 CREATE TABLE IF NOT EXISTS steps (

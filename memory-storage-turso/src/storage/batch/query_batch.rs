@@ -2,104 +2,13 @@
 //!
 //! Efficient retrieval of multiple episodes and patterns using batch queries.
 
-use super::super::episodes::row_to_episode;
 use super::super::patterns::row_to_pattern;
 use crate::TursoStorage;
-use do_memory_core::{Episode, Error, Heuristic, Pattern, Result, episode::PatternId};
+use do_memory_core::{Error, Heuristic, Pattern, Result, episode::PatternId};
 use tracing::{debug, info};
 use uuid::Uuid;
 
 impl TursoStorage {
-    /// Retrieve multiple episodes by IDs efficiently
-    ///
-    /// Uses a single query with IN clause for efficient batch retrieval.
-    ///
-    /// # Arguments
-    ///
-    /// * `ids` - Slice of episode UUIDs to retrieve
-    ///
-    /// # Returns
-    ///
-    /// Vector of optional episodes (None if episode not found)
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # use do_memory_storage_turso::TursoStorage;
-    /// # use uuid::Uuid;
-    /// # async fn example() -> anyhow::Result<()> {
-    /// let storage = TursoStorage::new("file:test.db", "").await?;
-    ///
-    /// let ids = vec![Uuid::new_v4(), Uuid::new_v4()];
-    /// let episodes = storage.get_episodes_batch(&ids).await?;
-    ///
-    /// for episode in episodes {
-    ///     if let Some(ep) = episode {
-    ///         println!("Found episode: {}", ep.episode_id);
-    ///     }
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn get_episodes_batch(&self, ids: &[Uuid]) -> Result<Vec<Option<Episode>>> {
-        if ids.is_empty() {
-            debug!("Empty IDs batch received for episode retrieval");
-            return Ok(Vec::new());
-        }
-
-        debug!("Retrieving episodes batch: {} items", ids.len());
-        self.with_connection(async |conn| {
-            // Build the IN clause with placeholders
-            let placeholders: Vec<String> = ids.iter().map(|_| "?".to_string()).collect();
-            let sql = format!(
-                r#"
-            SELECT episode_id, task_type, task_description, context,
-                   start_time, end_time, steps, outcome, reward,
-                   reflection, patterns, heuristics,
-                   COALESCE(checkpoints, '[]') AS checkpoints,
-                   metadata, domain, language,
-                   archived_at
-            FROM episodes WHERE episode_id IN ({})
-        "#,
-                placeholders.join(", ")
-            );
-
-            // Convert UUIDs to strings for the query
-            let params: Vec<libsql::Value> = ids
-                .iter()
-                .map(|id| libsql::Value::Text(id.to_string()))
-                .collect();
-
-            let mut rows = conn
-                .query(&sql, libsql::params_from_iter(params))
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to query episodes batch: {}", e)))?;
-
-            // Create a map of episode_id -> Episode for efficient lookup
-            let mut episode_map = std::collections::HashMap::new();
-            while let Some(row) = rows
-                .next()
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to fetch episode row: {}", e)))?
-            {
-                let episode = row_to_episode(&row)?;
-                episode_map.insert(episode.episode_id, episode);
-            }
-
-            // Return episodes in the same order as the input IDs
-            let result: Vec<Option<Episode>> =
-                ids.iter().map(|id| episode_map.get(id).cloned()).collect();
-
-            info!(
-                "Retrieved {} of {} requested episodes",
-                result.iter().filter(|e| e.is_some()).count(),
-                ids.len()
-            );
-            Ok(result)
-        })
-        .await
-    }
-
     /// Retrieve multiple patterns by IDs efficiently
     ///
     /// Uses a single query with IN clause for efficient batch retrieval.

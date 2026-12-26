@@ -17,7 +17,9 @@ impl TursoStorage {
                        reflection, patterns, heuristics,
                        COALESCE(checkpoints, '[]') AS checkpoints,
                        metadata, domain, language,
-                       archived_at
+                       archived_at,
+                       COALESCE(applied_patterns, '[]') AS applied_patterns,
+                       salient_features
                 FROM episodes
                 ORDER BY start_time ASC, episode_id ASC
             "#;

@@ -87,8 +87,8 @@ impl TursoStorage {
                 episode_id, task_type, task_description, context,
                 start_time, end_time, steps, outcome, reward,
                 reflection, patterns, heuristics, checkpoints, metadata, domain, language,
-                archived_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                archived_at, applied_patterns, salient_features
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(episode_id) DO UPDATE SET
                 task_type = excluded.task_type,
                 task_description = excluded.task_description,
@@ -105,7 +105,9 @@ impl TursoStorage {
                 metadata = excluded.metadata,
                 domain = excluded.domain,
                 language = excluded.language,
-                archived_at = excluded.archived_at
+                archived_at = excluded.archived_at,
+                applied_patterns = excluded.applied_patterns,
+                salient_features = excluded.salient_features
         "#;
 
             // Prepare statement if supported by the connection
@@ -209,6 +211,16 @@ impl TursoStorage {
                 let checkpoints_json =
                     serde_json::to_string(&episode.checkpoints).map_err(Error::Serialization)?;
 
+                // Learning evidence travels with the episode row (issue #1420).
+                let applied_patterns_json = serde_json::to_string(&episode.applied_patterns)
+                    .map_err(Error::Serialization)?;
+                let salient_features_json = episode
+                    .salient_features
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(Error::Serialization)?;
+
                 // Get archived_at from metadata if present
                 let archived_at = episode
                     .metadata
@@ -248,6 +260,8 @@ impl TursoStorage {
                             episode.context.domain.clone(),
                             episode.context.language.clone(),
                             archived_at,
+                            applied_patterns_json,
+                            salient_features_json,
                         ],
                     )
                     .await
@@ -266,6 +280,21 @@ impl TursoStorage {
                     conn,
                     &episode.episode_id.to_string(),
                     chrono::Utc::now().timestamp_millis(),
+                )
+                .await
+                {
+                    if let Err(rollback_err) = conn.execute("ROLLBACK", ()).await {
+                        error!("Failed to rollback transaction: {}", rollback_err);
+                    }
+                    return Err(e);
+                }
+                // Tags are normalized into their own table; replacing them inside
+                // this transaction keeps the row and its tag set together
+                // (issue #1418).
+                if let Err(e) = crate::storage::tag_operations::replace_episode_tags(
+                    conn,
+                    &episode.episode_id,
+                    &episode.tags,
                 )
                 .await
                 {

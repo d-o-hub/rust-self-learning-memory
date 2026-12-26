@@ -16,6 +16,7 @@
 
 pub mod combined_batch;
 pub mod episode_batch;
+pub mod episode_read_batch;
 pub mod query_batch;
 
 // Pattern batch modules

@@ -1,7 +1,7 @@
 //! CRUD operations for episodes.
 
 use crate::TursoStorage;
-use crate::storage::tag_operations::{get_episode_tags, save_episode_tags};
+use crate::storage::tag_operations::{get_episode_tags, replace_episode_tags};
 use do_memory_core::memory::checkpoint::CheckpointMeta;
 use do_memory_core::{Episode, Error, Result, semantic::EpisodeSummary};
 use tracing::{debug, error, info};
@@ -19,55 +19,20 @@ async fn rollback(conn: &libsql::Connection) {
 
 impl TursoStorage {
     /// Store an episode
+    ///
+    /// The episode row, its modification revision and its normalized tags commit
+    /// in one transaction (issues #1382, #1418): a failing tag write rolls the
+    /// row and the revision back too, and an empty tag list clears the previous
+    /// set instead of leaving it behind. `applied_patterns` and
+    /// `salient_features` are written with the same statement (issue #1420).
     pub async fn store_episode(&self, episode: &Episode) -> Result<()> {
         debug!("Storing episode: {}", episode.episode_id);
         self.with_connection_with_id(async |conn, conn_id| {
-            const SQL: &str = r#"
-            INSERT INTO episodes (
-                episode_id, task_type, task_description, context,
-                start_time, end_time, steps, outcome, reward,
-                reflection, patterns, heuristics, checkpoints, metadata,
-                domain, language
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(episode_id) DO UPDATE SET
-                task_type = excluded.task_type,
-                task_description = excluded.task_description,
-                context = excluded.context,
-                start_time = excluded.start_time,
-                end_time = excluded.end_time,
-                steps = excluded.steps,
-                outcome = excluded.outcome,
-                reward = excluded.reward,
-                reflection = excluded.reflection,
-                patterns = excluded.patterns,
-                heuristics = excluded.heuristics,
-                checkpoints = excluded.checkpoints,
-                metadata = excluded.metadata,
-                domain = excluded.domain,
-                language = excluded.language
-        "#;
-
-            let context_json =
-                serde_json::to_string(&episode.context).map_err(Error::Serialization)?;
-            let steps_json = serde_json::to_string(&episode.steps).map_err(Error::Serialization)?;
-            let outcome_json =
-                serde_json::to_string(&episode.outcome).map_err(Error::Serialization)?;
-            let reward_json =
-                serde_json::to_string(&episode.reward).map_err(Error::Serialization)?;
-            let reflection_json =
-                serde_json::to_string(&episode.reflection).map_err(Error::Serialization)?;
-            let patterns_json =
-                serde_json::to_string(&episode.patterns).map_err(Error::Serialization)?;
-            let heuristics_json =
-                serde_json::to_string(&episode.heuristics).map_err(Error::Serialization)?;
-            let checkpoints_json =
-                serde_json::to_string(&episode.checkpoints).map_err(Error::Serialization)?;
-            let metadata_json =
-                serde_json::to_string(&episode.metadata).map_err(Error::Serialization)?;
+            let values = super::write::EpisodeRowValues::serialize(episode)?;
 
             let stmt = self
                 .prepared_cache
-                .get_or_prepare_with_id(conn_id, conn, SQL)
+                .get_or_prepare_with_id(conn_id, conn, super::write::EPISODE_UPSERT_SQL)
                 .await
                 .map_err(|e| Error::Storage(format!("Failed to prepare statement: {}", e)))?;
 
@@ -83,19 +48,21 @@ impl TursoStorage {
                     episode.episode_id.to_string(),
                     episode.task_type.to_string(),
                     episode.task_description.clone(),
-                    context_json,
+                    values.context,
                     episode.start_time.timestamp(),
                     episode.end_time.map(|t| t.timestamp()),
-                    steps_json,
-                    outcome_json,
-                    reward_json,
-                    reflection_json,
-                    patterns_json,
-                    heuristics_json,
-                    checkpoints_json,
-                    metadata_json,
+                    values.steps,
+                    values.outcome,
+                    values.reward,
+                    values.reflection,
+                    values.patterns,
+                    values.heuristics,
+                    values.checkpoints,
+                    values.metadata,
                     episode.context.domain.clone(),
                     episode.context.language.clone(),
+                    values.applied_patterns,
+                    values.salient_features,
                 ])
                 .await
             {
@@ -116,14 +83,16 @@ impl TursoStorage {
                 return Err(e);
             }
 
+            // Replace the tag set in the same transaction, always: a successful
+            // write defines the complete set, an empty one clears it (issue #1418).
+            if let Err(e) = replace_episode_tags(conn, &episode.episode_id, &episode.tags).await {
+                rollback(conn).await;
+                return Err(e);
+            }
+
             conn.execute("COMMIT", ()).await.map_err(|e| {
                 Error::Storage(format!("Failed to commit episode transaction: {}", e))
             })?;
-
-            // Store tags if any
-            if !episode.tags.is_empty() {
-                save_episode_tags(conn, &episode.episode_id, &episode.tags).await?;
-            }
 
             info!("Successfully stored episode: {}", episode.episode_id);
             Ok(())

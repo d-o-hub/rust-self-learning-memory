@@ -55,6 +55,30 @@ fn parse_optional_json<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Column positions of the episode extensions a select list may omit.
+///
+/// Every episode select list ends with `archived_at` (index 16); a list that
+/// also carries the extensions puts `applied_patterns` and `salient_features`
+/// right after it. Decoding checks the reported column count first, so a
+/// narrower legacy list decodes to the current empty defaults instead of
+/// reading a neighbouring column (issue #1420).
+const APPLIED_PATTERNS_COLUMN: i32 = 17;
+const SALIENT_FEATURES_COLUMN: i32 = 18;
+
+/// Decode an optional JSON column that a legacy select list may not carry.
+fn optional_json_column<T: serde::de::DeserializeOwned>(
+    row: &libsql::Row,
+    column: i32,
+    ctx: &RowDecodeContext<'_>,
+    field: &str,
+) -> Result<Option<T>> {
+    if row.column_count() <= column {
+        return Ok(None);
+    }
+    let raw: Option<String> = row.get(column).map_err(|e| ctx.error(field, e))?;
+    parse_optional_json(raw, ctx, field)
+}
+
 /// Convert a database row to an Episode
 ///
 /// Required columns must hold valid values; a malformed timestamp or JSON
@@ -135,6 +159,12 @@ fn row_to_episode_inner(row: &libsql::Row, ctx: RowDecodeContext<'_>) -> Result<
     let metadata_json: String = row.get(13).map_err(|e| ctx.error("metadata", e))?;
     let metadata = serde_json::from_str(&metadata_json).map_err(|e| ctx.error("metadata", e))?;
 
+    let applied_patterns =
+        optional_json_column(row, APPLIED_PATTERNS_COLUMN, &ctx, "applied_patterns")?
+            .unwrap_or_default();
+    let salient_features =
+        optional_json_column(row, SALIENT_FEATURES_COLUMN, &ctx, "salient_features")?;
+
     let episode = Episode {
         episode_id,
         task_type,
@@ -148,8 +178,8 @@ fn row_to_episode_inner(row: &libsql::Row, ctx: RowDecodeContext<'_>) -> Result<
         reflection,
         patterns,
         heuristics,
-        applied_patterns: Vec::new(),
-        salient_features: None,
+        applied_patterns,
+        salient_features,
         metadata,
         tags: Vec::new(),
         checkpoints,

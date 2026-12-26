@@ -123,6 +123,15 @@ jobs:
           chmod +x scripts/test-workflow-guards.sh
           ./scripts/test-workflow-guards.sh --workflow-permissions
 
+      - name: Check the fuzz workflow's pinned tool cache
+        # Cargo-free fixtures for issue #1473: the cache key must carry the
+        # pinned cargo-fuzz release, toolchain, OS and architecture; a restore is
+        # verified instead of trusted; and a simulated fuzz failure still reaches
+        # the final status check.
+        run: |
+          chmod +x scripts/setup-cargo-fuzz.sh scripts/fuzz-status-report.sh scripts/test-fuzz-workflow.sh
+          ./scripts/test-fuzz-workflow.sh --fixtures
+
   # Doctests and rustdoc build. Split out of fast-gate so a cold doc build
   # cannot time out the gate that every other job waits on.
   docs:

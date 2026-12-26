@@ -4,6 +4,12 @@ pub mod analyze;
 #[cfg(feature = "turso")]
 pub mod batch;
 #[cfg(feature = "turso")]
+mod batch_bench;
+#[cfg(feature = "turso")]
+mod batch_get_report;
+#[cfg(feature = "turso")]
+mod batch_ids;
+#[cfg(feature = "turso")]
 mod batch_plan;
 pub mod decay;
 pub mod effectiveness;

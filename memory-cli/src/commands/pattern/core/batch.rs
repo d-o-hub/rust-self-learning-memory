@@ -1,11 +1,12 @@
 //! Batch pattern operations CLI commands
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Subcommand;
 
-use super::batch_plan::{
-    BatchStep, benchmark_preview, delete_preview, delete_step, mutate_step, update_preview,
-};
+use super::batch_bench;
+use super::batch_get_report::{build_report, render_csv, render_json, render_table};
+use super::batch_ids::{apply_rate, parse_ids, validate_rate};
+use super::batch_plan::{BatchStep, delete_preview, delete_step, mutate_step, update_preview};
 use do_memory_core::{
     Pattern, PatternEffectiveness, TaskContext, episode::PatternId, types::OutcomeStats,
 };
@@ -14,7 +15,6 @@ use do_memory_core::{
 use do_memory_storage_turso::TursoStorage;
 
 use serde::Serialize;
-use uuid::Uuid;
 
 /// Batch pattern operations
 #[derive(Subcommand)]
@@ -188,54 +188,30 @@ async fn execute_batch_get(
     ids_str: String,
     format: OutputFormat,
 ) -> Result<()> {
-    let ids: Vec<PatternId> = ids_str
-        .split(',')
-        .filter_map(|s| s.trim().parse::<Uuid>().ok())
-        .collect();
+    let ids = parse_ids(&ids_str)?;
 
-    if ids.is_empty() {
-        println!("❌ No valid pattern IDs provided");
-        return Ok(());
-    }
+    eprintln!("📦 Retrieving {} patterns...", ids.len());
 
-    println!("📦 Retrieving {} patterns...", ids.len());
-
-    let start = std::time::Instant::now();
-    let patterns = storage.get_patterns_batch(&ids).await?;
-    let duration = start.elapsed();
+    let started = std::time::Instant::now();
+    let stored = storage.get_patterns_batch(&ids).await?;
+    let duration = started.elapsed();
+    let report = build_report(&ids, stored);
 
     match format {
         OutputFormat::Json => {
-            let json = serde_json::to_string_pretty(&patterns)?;
-            println!("{}", json);
-        }
-        OutputFormat::Table => {
-            println!(
-                "\nRetrieved {} patterns in {:?}:\n",
-                patterns.len(),
-                duration
-            );
-            for (i, pattern_opt) in patterns.iter().enumerate() {
-                if let Some(pattern) = pattern_opt {
-                    println!(
-                        "  {}. ID: {} | Type: {:?} | Success Rate: {:.2}",
-                        i + 1,
-                        pattern.id(),
-                        pattern,
-                        pattern.success_rate()
-                    );
-                }
-            }
+            println!("{}", render_json(&report)?);
         }
         OutputFormat::Csv => {
-            println!("pattern_id,pattern_type,success_rate");
-            for pattern in patterns.iter().flatten() {
-                println!(
-                    "{},{:?},{:.2}",
-                    pattern.id(),
-                    pattern,
-                    pattern.success_rate()
-                );
+            print!("{}", render_csv(&report));
+        }
+        OutputFormat::Table => {
+            print!("{}", render_table(&report));
+            eprintln!(
+                "\nRetrieved {} of {} patterns in {:?}",
+                report.found, report.requested, duration
+            );
+            if !report.missing.is_empty() {
+                eprintln!("Not stored: {}", report.missing.join(", "));
             }
         }
     }
@@ -250,36 +226,40 @@ async fn execute_batch_update(
     success_rate: Option<f32>,
     dry_run: bool,
 ) -> Result<()> {
-    let ids: Vec<PatternId> = ids_str
-        .split(',')
-        .filter_map(|s| s.trim().parse::<Uuid>().ok())
-        .collect();
-
-    if ids.is_empty() {
-        println!("❌ No valid pattern IDs provided");
-        return Ok(());
+    let ids = parse_ids(&ids_str)?;
+    if let Some(rate) = success_rate {
+        validate_rate(rate)?;
     }
 
-    println!("📦 Updating {} patterns...", ids.len());
+    eprintln!("📦 Updating {} patterns...", ids.len());
 
-    // First retrieve the patterns
-    let patterns = storage.get_patterns_batch(&ids).await?;
-
-    if patterns.is_empty() {
-        println!("❌ No patterns found with provided IDs");
-        return Ok(());
+    let stored = storage.get_patterns_batch(&ids).await?;
+    if let Some(missing) = absent_ids(&ids, &stored) {
+        bail!("These pattern ids are not stored: {missing}; nothing was updated");
     }
 
-    // Filter out None values and apply updates
-    let mut updated_patterns: Vec<Pattern> = patterns.into_iter().flatten().collect();
+    let mut updated_patterns: Vec<Pattern> = Vec::with_capacity(ids.len());
+    let mut unsupported: Vec<String> = Vec::new();
+    for mut pattern in stored.into_iter().flatten() {
+        match success_rate {
+            Some(rate) => {
+                if apply_rate(&mut pattern, rate) {
+                    updated_patterns.push(pattern);
+                } else {
+                    unsupported.push(pattern.id().to_string());
+                }
+            }
+            None => updated_patterns.push(pattern),
+        }
+    }
 
     if let Some(rate) = success_rate {
-        for pattern in &mut updated_patterns {
-            if let Pattern::DecisionPoint { outcome_stats, .. } = pattern {
-                let total = outcome_stats.total_count;
-                outcome_stats.success_count = (rate * total as f32) as usize;
-                outcome_stats.failure_count = total - outcome_stats.success_count;
-            }
+        if !unsupported.is_empty() {
+            bail!(
+                "--success-rate {rate} applies only to DecisionPoint patterns; \
+                 these ids were not updated: {}",
+                unsupported.join(", ")
+            );
         }
     }
 
@@ -294,26 +274,16 @@ async fn execute_batch_update(
         return Ok(());
     }
 
-    let start = std::time::Instant::now();
-    let result = storage
-        .update_patterns_batch(updated_patterns.clone())
-        .await;
-    let duration = start.elapsed();
+    let count = updated_patterns.len();
+    let started = std::time::Instant::now();
+    storage.update_patterns_batch(updated_patterns).await?;
+    let duration = started.elapsed();
 
-    match result {
-        Ok(()) => {
-            println!(
-                "✅ Successfully updated {} patterns in {:?}",
-                updated_patterns.len(),
-                duration
-            );
-            Ok(())
-        }
-        Err(e) => {
-            println!("❌ Failed to update patterns: {}", e);
-            Err(e.into())
-        }
-    }
+    println!(
+        "✅ Successfully updated {} patterns in {:?}",
+        count, duration
+    );
+    Ok(())
 }
 
 /// Execute batch delete operation
@@ -323,15 +293,7 @@ async fn execute_batch_delete(
     force: bool,
     dry_run: bool,
 ) -> Result<()> {
-    let ids: Vec<PatternId> = ids_str
-        .split(',')
-        .filter_map(|s| s.trim().parse::<Uuid>().ok())
-        .collect();
-
-    if ids.is_empty() {
-        println!("❌ No valid pattern IDs provided");
-        return Ok(());
-    }
+    let ids = parse_ids(&ids_str)?;
 
     match delete_step(force, dry_run) {
         BatchStep::Preview => {
@@ -359,17 +321,24 @@ async fn execute_batch_delete(
         BatchStep::Execute => {}
     }
 
-    println!("📦 Deleting {} patterns...", ids.len());
+    eprintln!("📦 Deleting {} patterns...", ids.len());
 
-    let start = std::time::Instant::now();
+    let requested = ids.len();
+    let started = std::time::Instant::now();
     let deleted = storage.delete_patterns_batch(ids).await?;
-    let duration = start.elapsed();
+    let duration = started.elapsed();
 
     println!(
         "✅ Successfully deleted {} patterns in {:?}",
         deleted, duration
     );
 
+    if deleted < requested {
+        bail!(
+            "Deleted {deleted} of {requested} patterns; {} requested ids were not stored",
+            requested - deleted
+        );
+    }
     Ok(())
 }
 
@@ -380,98 +349,21 @@ async fn execute_benchmark(
     batch_size: usize,
     dry_run: bool,
 ) -> Result<()> {
-    println!("🚀 Starting batch pattern benchmark...");
-    println!("   Patterns: {}", count);
-    println!("   Batch size: {}\n", batch_size);
+    batch_bench::execute(storage, count, batch_size, dry_run).await
+}
 
-    if mutate_step(dry_run) == BatchStep::Preview {
-        println!("{}", benchmark_preview(count, batch_size));
-        return Ok(());
-    }
-
-    // Generate test patterns
-    let patterns: Vec<Pattern> = (0..count)
-        .map(|i| Pattern::DecisionPoint {
-            id: PatternId::new_v4(),
-            condition: format!("Benchmark condition {}", i),
-            action: format!("Benchmark action {}", i),
-            outcome_stats: OutcomeStats {
-                success_count: 8,
-                failure_count: 2,
-                total_count: 10,
-                avg_duration_secs: 0.0,
-            },
-            context: TaskContext::default(),
-            effectiveness: PatternEffectiveness::default(),
-        })
+/// The requested ids the store did not return, joined for the error message.
+fn absent_ids(ids: &[PatternId], stored: &[Option<Pattern>]) -> Option<String> {
+    let absent: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| stored.get(*index).is_none_or(Option::is_none))
+        .map(|(_, id)| id.to_string())
         .collect();
 
-    let ids: Vec<PatternId> = patterns.iter().map(|p| p.id()).collect();
-
-    // Benchmark 1: Batch Store
-    let start = std::time::Instant::now();
-    storage.store_patterns_batch(patterns.clone()).await?;
-    let store_duration = start.elapsed();
-    let store_throughput = count as f64 / store_duration.as_secs_f64();
-
-    // Benchmark 2: Batch Get
-    let start = std::time::Instant::now();
-    let _retrieved = storage.get_patterns_batch(&ids).await?;
-    let get_duration = start.elapsed();
-    let get_throughput = count as f64 / get_duration.as_secs_f64();
-
-    // Benchmark 3: Batch Update
-    let start = std::time::Instant::now();
-    storage.update_patterns_batch(patterns.clone()).await?;
-    let update_duration = start.elapsed();
-    let update_throughput = count as f64 / update_duration.as_secs_f64();
-
-    // Benchmark 4: Batch Delete
-    let start = std::time::Instant::now();
-    let _deleted = storage.delete_patterns_batch(ids).await?;
-    let delete_duration = start.elapsed();
-    let delete_throughput = count as f64 / delete_duration.as_secs_f64();
-
-    // Print results
-    println!("\n📊 Benchmark Results:\n");
-    println!("┌─────────────────────┬──────────────┬────────────────────┐");
-    println!("│ Operation           │ Duration     │ Throughput         │");
-    println!("├─────────────────────┼──────────────┼────────────────────┤");
-    println!(
-        "│ Batch Store ({:4}) │ {:>10?} │ {:>14.2}/s │",
-        count, store_duration, store_throughput
-    );
-    println!(
-        "│ Batch Get   ({:4}) │ {:>10?} │ {:>14.2}/s │",
-        count, get_duration, get_throughput
-    );
-    println!(
-        "│ Batch Update       │ {:>10?} │ {:>14.2}/s │",
-        update_duration, update_throughput
-    );
-    println!(
-        "│ Batch Delete       │ {:>10?} │ {:>14.2}/s │",
-        delete_duration, delete_throughput
-    );
-    println!("└─────────────────────┴──────────────┴────────────────────┘");
-
-    // Calculate improvement factor
-    let avg_individual_latency_ms = 5.0; // Estimated individual operation latency
-    let expected_individual_time = count as f64 * avg_individual_latency_ms / 1000.0;
-    let improvement_factor = expected_individual_time / store_duration.as_secs_f64();
-
-    println!(
-        "\n📈 Performance Improvement: {:.2}x faster than individual operations",
-        improvement_factor
-    );
-
-    if improvement_factor >= 4.0 {
-        println!("✅ Target achieved: 4-6x throughput improvement!");
-    } else if improvement_factor >= 2.0 {
-        println!("⚠️  Below target: aim for 4-6x improvement");
+    if absent.is_empty() {
+        None
     } else {
-        println!("❌ Poor performance: batch operations not effective");
+        Some(absent.join(", "))
     }
-
-    Ok(())
 }

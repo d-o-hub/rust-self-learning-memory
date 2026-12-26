@@ -10,6 +10,11 @@ on:
         required: true
         default: '300'
 
+# Least privilege (issue #1473): fuzzing only reads the repository. Uploading
+# crash artifacts needs no write scope, so nothing is granted beyond contents.
+permissions:
+  contents: read
+
 jobs:
   fuzz:
     runs-on: ubuntu-latest
@@ -18,10 +23,18 @@ jobs:
       # code change (branches 0.4.5 stopped compiling when core::intrinsics::abort
       # changed, failing every target as a startup failure). Bump deliberately.
       RUSTUP_TOOLCHAIN: nightly-2026-09-26  # Override rust-toolchain.toml (1.99.1) for fuzz targets
+      # Pinned with the toolchain above (issue #1473): 0.13.2 is the newest
+      # cargo-fuzz release published before the nightly bump, and the one that
+      # ships the Cargo.lock `--locked` installs against. A floating version let
+      # a cold runner install a different tool than a warm one for the same
+      # revision, so this is part of the cache key and verified on restore.
+      CARGO_FUZZ_VERSION: '0.13.2'
       CARGO_PROFILE_RELEASE_LTO: false  # .cargo/config.toml lto="fat" breaks sancov linking (cargo-fuzz#384)
       FUZZ_DURATION: ${{ github.event.inputs.duration || '300' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # nightly
@@ -29,17 +42,27 @@ jobs:
           toolchain: nightly-2026-09-26
           components: llvm-tools
 
+      - name: Resolve the cargo-fuzz cache key
+        id: cargo-fuzz-cache
+        # Release, toolchain, runner OS and runner architecture: one executable
+        # per key, and a bump is a miss instead of a stale hit.
+        run: |
+          set -euo pipefail
+          echo "key=$(./scripts/setup-cargo-fuzz.sh --cache-key)" >> "$GITHUB_OUTPUT"
+
       - name: Cache cargo-fuzz
+        # No restore-keys: a fallback hit is exactly the stale executable the
+        # verify step below has to reject (issue #1473).
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-fuzz
-          key: ${{ runner.os }}-cargo-fuzz
+          key: ${{ steps.cargo-fuzz-cache.outputs.key }}
 
-      - name: Install cargo-fuzz
-        run: |
-          if ! command -v cargo-fuzz &> /dev/null; then
-            cargo install cargo-fuzz
-          fi
+      - name: Install the pinned cargo-fuzz
+        # Verifies `cargo fuzz --version` on a restore, reinstalls the locked
+        # release on a mismatch, fails closed if the version still differs, and
+        # records the toolchain and cargo-fuzz versions.
+        run: ./scripts/setup-cargo-fuzz.sh --ensure
 
       - name: Fuzz MCP JSON-RPC
         continue-on-error: true
@@ -84,36 +107,8 @@ jobs:
         # Visible non-green signal (ADR-079/CIT-A5): a green conclusion must
         # never be the only durable signal. Crashes/timeouts/startup failures
         # annotate the run and fail this informational job so they cannot be
-        # greenwashed, while remaining non-merge-required.
+        # greenwashed, while remaining non-merge-required. The gate lives in a
+        # script so scripts/test-fuzz-workflow.sh can prove a simulated failure
+        # still reaches it (issue #1473).
         if: always()
-        run: |
-          set -euo pipefail
-          FAILED=0
-          EXPECTED="fuzz_mcp_jsonrpc fuzz_postcard_roundtrip fuzz_search_matchers"
-          REPORTED=""
-          if [ -f "$RUNNER_TEMP/fuzz-status.txt" ]; then
-            while IFS='=' read -r target rc; do
-              REPORTED="$REPORTED $target"
-              if [ "$rc" != "0" ]; then
-                echo "::error::Fuzz target $target exited with status $rc (startup failure, timeout, or crash)"
-                FAILED=1
-              else
-                echo "OK: $target completed with exit 0"
-              fi
-            done < "$RUNNER_TEMP/fuzz-status.txt"
-          fi
-          for target in $EXPECTED; do
-            case " $REPORTED " in
-              *" $target "*) : ;;
-              *) echo "::warning::Fuzz target $target never reported a status (cancelled or skipped) - evidence may be missing"; FAILED=1 ;;
-            esac
-          done
-          if find fuzz/artifacts -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' \) -print -quit 2>/dev/null | grep -q .; then
-            echo "::error::cargo-fuzz produced crash/timeout/oom artifacts; see the 'fuzz-artifacts' upload. Triage required."
-            FAILED=1
-          fi
-          if [ "$FAILED" = "1" ]; then
-            echo "Fuzz run reported failures - see annotations; evidence uploaded under 'fuzz-artifacts'."
-            exit 1
-          fi
-          echo "No fuzz crashes, timeouts, or startup failures detected."
+        run: ./scripts/fuzz-status-report.sh

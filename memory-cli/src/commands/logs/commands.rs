@@ -7,6 +7,9 @@ use crate::config::Config;
 use crate::csv::write_record;
 use crate::output::OutputFormat;
 
+use super::range::{RecordFilter, TimeRange};
+use super::records::select;
+use super::reports::{build_analysis, build_search, build_stats};
 use super::types::*;
 
 /// Column order of a CSV log export; the header and every record share it.
@@ -53,93 +56,36 @@ fn render_txt(episodes: &[Episode]) -> String {
 }
 
 // Command implementations
+
+/// Analyze the records the requested window and filter select.
 pub async fn analyze_logs(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
     since: String,
-    _filter: Option<String>,
+    filter: Option<String>,
 ) -> anyhow::Result<()> {
-    // Get episodes within time range - use max limit for historical analysis
-    let episodes = if let Some(turso) = memory.turso_storage() {
-        turso
-            .query_episodes_since(
-                chrono::Utc::now() - chrono::Duration::days(365),
-                Some(do_memory_core::MAX_QUERY_LIMIT),
-            )
-            .await?
-    } else if let Some(cache) = memory.cache_storage() {
-        cache
-            .query_episodes_since(
-                chrono::Utc::now() - chrono::Duration::days(365),
-                Some(do_memory_core::MAX_QUERY_LIMIT),
-            )
-            .await?
-    } else {
-        // Return empty analysis when no storage is available
-        let analysis = LogAnalysis {
-            time_range: since,
-            total_episodes: 0,
-            total_steps: 0,
-            average_steps_per_episode: 0.0,
-            success_rate: 0.0,
-            top_tools: Vec::new(),
-            error_patterns: Vec::new(),
-            performance_trends: Vec::new(),
-        };
-        format.print_output(&analysis)?;
-        return Ok(());
-    };
+    let range = TimeRange::parse(&since)?;
+    let filter = RecordFilter::parse(filter.as_deref())?;
+    let selection = select(memory, &range, filter, chrono::Utc::now()).await?;
 
-    let total_episodes = episodes.len();
-    let total_steps: usize = episodes.iter().map(|e| e.steps.len()).sum();
-    let successful_steps: usize = episodes
-        .iter()
-        .flat_map(|e| e.steps.iter())
-        .filter(|s| s.is_success())
-        .count();
-
-    let analysis = LogAnalysis {
-        time_range: since,
-        total_episodes,
-        total_steps,
-        average_steps_per_episode: if total_episodes > 0 {
-            total_steps as f64 / total_episodes as f64
-        } else {
-            0.0
-        },
-        success_rate: if total_steps > 0 {
-            successful_steps as f32 / total_steps as f32
-        } else {
-            0.0
-        },
-        top_tools: Vec::new(),
-        error_patterns: Vec::new(),
-        performance_trends: Vec::new(),
-    };
-
-    format.print_output(&analysis)?;
+    format.print_output(&build_analysis(range.spec(), &selection))?;
     Ok(())
 }
 
+/// Search the stored steps the requested window selects.
 pub async fn search_logs(
-    _memory: &do_memory_core::SelfLearningMemory,
+    memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
     query: String,
     limit: usize,
     since: String,
 ) -> anyhow::Result<()> {
-    let results = Vec::new();
+    let range = TimeRange::parse(&since)?;
+    let selection = select(memory, &range, RecordFilter::All, chrono::Utc::now()).await?;
 
-    let search_result = LogSearchResult {
-        query,
-        total_matches: 0,
-        results,
-        time_range: since,
-    };
-
-    format.print_output(&search_result)?;
+    format.print_output(&build_search(range.spec(), &query, &selection, limit))?;
     Ok(())
 }
 
@@ -181,19 +127,13 @@ pub async fn export_logs(
     path: std::path::PathBuf,
     export_format: ExportFormat,
     since: String,
-    _filter: Option<String>,
+    filter: Option<String>,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    let episodes = if let Some(turso) = memory.turso_storage() {
-        turso
-            .query_episodes_since(
-                chrono::Utc::now() - chrono::Duration::days(365),
-                Some(do_memory_core::MAX_QUERY_LIMIT),
-            )
-            .await?
-    } else {
-        Vec::new()
-    };
+    let range = TimeRange::parse(&since)?;
+    let filter = RecordFilter::parse(filter.as_deref())?;
+    let selection = select(memory, &range, filter, chrono::Utc::now()).await?;
+    let episodes = selection.episodes;
 
     let content = render_export(&episodes, &export_format)?;
 
@@ -205,6 +145,7 @@ pub async fn export_logs(
         return Ok(());
     }
 
+    let started = std::time::Instant::now();
     if let Some(parent) = path.parent() {
         if !parent.exists() {
             fs::create_dir_all(parent).await?;
@@ -218,61 +159,24 @@ pub async fn export_logs(
         path: path.to_string_lossy().to_string(),
         records_exported: episodes.len(),
         file_size_bytes: content.len() as u64,
-        duration_ms: 0,
+        duration_ms: started.elapsed().as_millis() as u64,
     };
 
     format.print_output(&result)?;
     Ok(())
 }
 
+/// Report statistics over the selected records.
 pub async fn logs_stats(
     memory: &do_memory_core::SelfLearningMemory,
     _config: &Config,
     format: OutputFormat,
     since: String,
 ) -> anyhow::Result<()> {
-    let episodes = if let Some(turso) = memory.turso_storage() {
-        turso
-            .query_episodes_since(
-                chrono::Utc::now() - chrono::Duration::days(365),
-                Some(do_memory_core::MAX_QUERY_LIMIT),
-            )
-            .await?
-    } else {
-        Vec::new()
-    };
+    let range = TimeRange::parse(&since)?;
+    let selection = select(memory, &range, RecordFilter::All, chrono::Utc::now()).await?;
 
-    let total_episodes = episodes.len();
-    let total_steps: usize = episodes.iter().map(|e| e.steps.len()).sum();
-    let successful_steps: usize = episodes
-        .iter()
-        .flat_map(|e| e.steps.iter())
-        .filter(|s| s.is_success())
-        .count();
-
-    let mut unique_tools = std::collections::HashSet::new();
-    for ep in &episodes {
-        for step in &ep.steps {
-            unique_tools.insert(step.tool.clone());
-        }
-    }
-
-    let stats = LogStats {
-        time_range: since,
-        total_episodes,
-        total_steps,
-        unique_tools: unique_tools.len(),
-        success_rate: if total_steps > 0 {
-            successful_steps as f32 / total_steps as f32
-        } else {
-            0.0
-        },
-        average_latency_ms: 0.0,
-        error_count: total_steps.saturating_sub(successful_steps),
-        episodes_by_hour: std::collections::HashMap::new(),
-    };
-
-    format.print_output(&stats)?;
+    format.print_output(&build_stats(range.spec(), &selection))?;
     Ok(())
 }
 

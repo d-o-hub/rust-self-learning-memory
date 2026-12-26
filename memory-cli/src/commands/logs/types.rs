@@ -13,7 +13,7 @@ pub enum LogsCommands {
         /// Time range to analyze (e.g., "1h", "24h", "7d")
         #[arg(short, long, default_value = "24h")]
         since: String,
-        /// Filter by specific criteria
+        /// Keep only steps whose recorded result matches (all, error, success, timeout)
         #[arg(short, long)]
         filter: Option<String>,
     },
@@ -39,7 +39,7 @@ pub enum LogsCommands {
         /// Time range to export (e.g., "1h", "24h", "7d")
         #[arg(short, long, default_value = "24h")]
         since: String,
-        /// Filter criteria
+        /// Keep only episodes with a step whose recorded result matches (all, error, success, timeout)
         #[arg(long)]
         filter: Option<String>,
     },

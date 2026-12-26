@@ -22,13 +22,27 @@ CREATE TABLE IF NOT EXISTS episodes (
     domain TEXT NOT NULL,
     language TEXT,
     created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
-    archived_at INTEGER
+    archived_at INTEGER,
+    applied_patterns TEXT NOT NULL DEFAULT '[]',
+    salient_features TEXT
 )
 "#;
 
 /// Migration SQL to add checkpoints column to existing episodes table.
 pub const ADD_EPISODES_CHECKPOINTS_COLUMN: &str =
     "ALTER TABLE episodes ADD COLUMN checkpoints TEXT NOT NULL DEFAULT '[]'";
+
+/// Migration SQL to add the applied-patterns column to an existing episodes table.
+///
+/// Default `'[]'` so rows written before the column existed decode to "no
+/// pattern applications" instead of failing (issue #1420).
+pub const ADD_EPISODES_APPLIED_PATTERNS_COLUMN: &str =
+    "ALTER TABLE episodes ADD COLUMN applied_patterns TEXT NOT NULL DEFAULT '[]'";
+
+/// Migration SQL to add the salient-features column to an existing episodes
+/// table. Nullable: legacy rows carry no features (issue #1420).
+pub const ADD_EPISODES_SALIENT_FEATURES_COLUMN: &str =
+    "ALTER TABLE episodes ADD COLUMN salient_features TEXT";
 
 /// SQL to create the episode modification revision table.
 ///

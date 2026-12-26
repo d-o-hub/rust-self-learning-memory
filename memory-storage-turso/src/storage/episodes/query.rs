@@ -27,7 +27,9 @@ impl TursoStorage {
                    reflection, patterns, heuristics,
                    COALESCE(checkpoints, '[]') AS checkpoints,
                    metadata, domain, language,
-                   archived_at
+                   archived_at,
+                   COALESCE(applied_patterns, '[]') AS applied_patterns,
+                   salient_features
             FROM episodes WHERE 1=1
         "#,
             );
@@ -104,7 +106,9 @@ impl TursoStorage {
                    reflection, patterns, heuristics,
                    COALESCE(checkpoints, '[]') AS checkpoints,
                    metadata, domain, language,
-                   archived_at
+                   archived_at,
+                   COALESCE(applied_patterns, '[]') AS applied_patterns,
+                   salient_features
             FROM episodes
             WHERE start_time >= ?
             ORDER BY start_time DESC
@@ -175,7 +179,10 @@ impl TursoStorage {
                    e.reflection, e.patterns, e.heuristics,
                    COALESCE(e.checkpoints, '[]') AS checkpoints,
                    e.metadata, e.domain, e.language,
-                   e.archived_at, r.modified_at_ms
+                   e.archived_at,
+                   COALESCE(e.applied_patterns, '[]') AS applied_patterns,
+                   e.salient_features,
+                   r.modified_at_ms
             FROM episode_revisions r
             JOIN episodes e ON e.episode_id = r.episode_id
             WHERE r.modified_at_ms >= ?
@@ -208,28 +215,40 @@ impl TursoStorage {
                 .await
                 .map_err(|e| Error::Storage(format!("Failed to query modified episodes: {}", e)))?;
 
-            let mut episodes = Vec::new();
+            let mut page = Vec::new();
             while let Some(row) = rows
                 .next()
                 .await
                 .map_err(|e| Error::Storage(format!("Failed to fetch episode row: {}", e)))?
             {
                 let episode = self.row_to_episode(&row).await?;
-                let modified_at_ms: i64 = row.get(17).map_err(|e| {
+                // Applied patterns and salient features sit between
+                // `archived_at` and the revision watermark (issue #1420).
+                let modified_at_ms: i64 = row.get(19).map_err(|e| {
                     Error::Storage(format!("Failed to read episode revision timestamp: {}", e))
                 })?;
                 let modified_at = chrono::DateTime::from_timestamp_millis(modified_at_ms)
                     .unwrap_or(episode.start_time);
-                episodes.push((episode, modified_at));
+                page.push((episode, modified_at));
+            }
+
+            // One bounded tag lookup for the page: the decode path cannot see
+            // `episode_tags`, so without this a synced or backed-up episode
+            // arrives with no tags (issue #1419).
+            let mut episodes: Vec<Episode> =
+                page.iter().map(|(episode, _)| episode.clone()).collect();
+            crate::storage::tag_operations::hydrate_episode_tags(conn, &mut episodes).await?;
+            for ((episode, _), hydrated) in page.iter_mut().zip(episodes) {
+                episode.tags = hydrated.tags;
             }
 
             info!(
                 "Found {} episodes modified since {} (limit: {})",
-                episodes.len(),
+                page.len(),
                 since,
                 effective_limit
             );
-            Ok(episodes)
+            Ok(page)
         })
         .await
     }
@@ -265,7 +284,9 @@ impl TursoStorage {
                    reflection, patterns, heuristics,
                    COALESCE(checkpoints, '[]') AS checkpoints,
                    metadata, domain, language,
-                   archived_at
+                   archived_at,
+                   COALESCE(applied_patterns, '[]') AS applied_patterns,
+                   salient_features
             FROM episodes
             WHERE json_extract(metadata, ?) = ?
             ORDER BY start_time DESC

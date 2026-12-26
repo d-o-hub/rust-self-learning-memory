@@ -5,6 +5,21 @@
 use crate::{Result, TursoStorage, schema};
 use tracing::{debug, info};
 
+/// Episode columns introduced after the initial schema, with the `ALTER TABLE`
+/// statement that adds each one. Order matters only in that all of them must
+/// run before any read that selects the column.
+const EPISODE_COLUMN_MIGRATIONS: &[(&str, &str)] = &[
+    ("checkpoints", schema::ADD_EPISODES_CHECKPOINTS_COLUMN),
+    (
+        "applied_patterns",
+        schema::ADD_EPISODES_APPLIED_PATTERNS_COLUMN,
+    ),
+    (
+        "salient_features",
+        schema::ADD_EPISODES_SALIENT_FEATURES_COLUMN,
+    ),
+];
+
 impl TursoStorage {
     /// Initialize the database schema
     ///
@@ -20,7 +35,7 @@ impl TursoStorage {
             // Create tables
             self.execute_with_retry(conn, schema::CREATE_EPISODES_TABLE)
                 .await?;
-            self.ensure_episodes_checkpoints_column(conn).await?;
+            self.ensure_episodes_columns(conn).await?;
             self.execute_with_retry(conn, schema::CREATE_EPISODE_REVISIONS_TABLE)
                 .await?;
             self.execute_with_retry(conn, schema::CREATE_EPISODE_REVISIONS_WATERMARK_INDEX)
@@ -261,8 +276,29 @@ impl TursoStorage {
         Ok(())
     }
 
-    /// Ensure the episodes.checkpoints column exists for backward compatibility.
-    async fn ensure_episodes_checkpoints_column(&self, conn: &libsql::Connection) -> Result<()> {
+    /// Ensure every episode column added after the first release exists.
+    ///
+    /// `CREATE TABLE IF NOT EXISTS` never touches an existing table, so columns
+    /// introduced later (`checkpoints`, then `applied_patterns` and
+    /// `salient_features` in issue #1420) are added here. Inspecting the table
+    /// once keeps this idempotent and makes a new column a one-line addition to
+    /// [`EPISODE_COLUMN_MIGRATIONS`].
+    async fn ensure_episodes_columns(&self, conn: &libsql::Connection) -> Result<()> {
+        let present = self.episode_column_names(conn).await?;
+
+        for (column, sql) in EPISODE_COLUMN_MIGRATIONS {
+            if present.iter().any(|name| name == column) {
+                continue;
+            }
+            debug!("Adding missing episodes.{} column", column);
+            self.execute_with_retry(conn, sql).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Column names currently declared on the `episodes` table.
+    async fn episode_column_names(&self, conn: &libsql::Connection) -> Result<Vec<String>> {
         let mut rows = conn
             .query("PRAGMA table_info(episodes)", ())
             .await
@@ -270,7 +306,7 @@ impl TursoStorage {
                 do_memory_core::Error::Storage(format!("Failed to inspect episodes schema: {}", e))
             })?;
 
-        let mut has_checkpoints = false;
+        let mut columns = Vec::new();
         while let Some(row) = rows.next().await.map_err(|e| {
             do_memory_core::Error::Storage(format!("Failed to read episodes schema row: {}", e))
         })? {
@@ -280,20 +316,10 @@ impl TursoStorage {
                     e
                 ))
             })?;
-
-            if column_name == "checkpoints" {
-                has_checkpoints = true;
-                break;
-            }
+            columns.push(column_name);
         }
 
-        if !has_checkpoints {
-            debug!("Adding missing episodes.checkpoints column");
-            self.execute_with_retry(conn, schema::ADD_EPISODES_CHECKPOINTS_COLUMN)
-                .await?;
-        }
-
-        Ok(())
+        Ok(columns)
     }
 
     /// Ensure the episode_relationships.weight column exists.

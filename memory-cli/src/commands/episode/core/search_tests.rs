@@ -457,3 +457,140 @@ async fn search_human_output_separates_total_from_shown() {
     let text = String::from_utf8(rendered).expect("utf-8");
     assert!(text.contains("2 episodes (showing 1)"), "rendered = {text}");
 }
+
+/// An episode whose description and start time are both controlled.
+async fn seed_described(
+    memory: &SelfLearningMemory,
+    description: &str,
+    start: chrono::DateTime<chrono::Utc>,
+) -> uuid::Uuid {
+    let mut episode = Episode::new(
+        description.to_string(),
+        TaskContext::default(),
+        TaskType::Testing,
+    );
+    episode.start_time = start;
+    memory.update_episode_full(&episode).await.unwrap();
+    episode.episode_id
+}
+
+#[tokio::test]
+async fn fuzzy_relevance_prefers_the_exact_match_over_the_newer_typo() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let exact = seed_described(&memory, "postgres database migration", base).await;
+    let typo = seed_described(
+        &memory,
+        "postgres databse migration",
+        base + chrono::Duration::minutes(5),
+    )
+    .await;
+
+    let relevance = prepare_search_results(
+        "database".to_string(),
+        1,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Relevance,
+        None,
+        Some(TaskType::Testing),
+        &memory,
+        &default_config(),
+    )
+    .await
+    .expect("relevance search");
+
+    assert_eq!(relevance.total_count, 2, "both episodes match fuzzily");
+    assert_eq!(relevance.episodes[0].episode_id, exact.to_string());
+
+    let newest = prepare_search_results(
+        "database".to_string(),
+        1,
+        false,
+        true,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Newest,
+        None,
+        Some(TaskType::Testing),
+        &memory,
+        &default_config(),
+    )
+    .await
+    .expect("newest search");
+
+    assert_eq!(
+        newest.episodes[0].episode_id,
+        typo.to_string(),
+        "--sort newest keeps the date order"
+    );
+}
+
+#[tokio::test]
+async fn equal_relevance_scores_keep_a_stable_tie_break() {
+    let memory = SelfLearningMemory::new();
+    let base = chrono::Utc::now();
+    let older = seed_described(&memory, "review the release notes", base).await;
+    let newer = seed_described(
+        &memory,
+        "review the coverage report",
+        base + chrono::Duration::minutes(1),
+    )
+    .await;
+
+    let first = prepare_search_results(
+        "review".to_string(),
+        10,
+        false,
+        false,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Relevance,
+        None,
+        Some(TaskType::Testing),
+        &memory,
+        &default_config(),
+    )
+    .await
+    .expect("relevance search");
+    let second = prepare_search_results(
+        "review".to_string(),
+        10,
+        false,
+        false,
+        0.8,
+        false,
+        Some(vec!["description".to_string()]),
+        SearchSortOrder::Relevance,
+        None,
+        Some(TaskType::Testing),
+        &memory,
+        &default_config(),
+    )
+    .await
+    .expect("relevance search");
+
+    let ids: Vec<&str> = first
+        .episodes
+        .iter()
+        .map(|episode| episode.episode_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![newer.to_string().as_str(), older.to_string().as_str()]
+    );
+    assert_eq!(ids.len(), second.episodes.len());
+    assert_eq!(
+        ids,
+        second
+            .episodes
+            .iter()
+            .map(|episode| episode.episode_id.as_str())
+            .collect::<Vec<_>>()
+    );
+}

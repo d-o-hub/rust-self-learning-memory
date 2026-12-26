@@ -11,10 +11,12 @@ impl EpisodeFilter {
     /// Check if this filter matches the given episode
     #[must_use]
     pub fn matches(&self, episode: &Episode) -> bool {
-        // Check tags - ANY match
+        // Check tags - ANY match; the user-managed collection counts too, so a
+        // tag written by `episode update --add-tag` filters like any other
+        // (issue #1432).
         if let Some(ref tags) = self.with_any_tags {
             if !tags.is_empty() {
-                let has_any_tag = tags.iter().any(|tag| episode.context.tags.contains(tag));
+                let has_any_tag = tags.iter().any(|tag| episode_has_tag(episode, tag));
                 if !has_any_tag {
                     return false;
                 }
@@ -24,7 +26,7 @@ impl EpisodeFilter {
         // Check tags - ALL match
         if let Some(ref tags) = self.with_all_tags {
             if !tags.is_empty() {
-                let has_all_tags = tags.iter().all(|tag| episode.context.tags.contains(tag));
+                let has_all_tags = tags.iter().all(|tag| episode_has_tag(episode, tag));
                 if !has_all_tags {
                     return false;
                 }
@@ -158,6 +160,26 @@ impl EpisodeFilter {
         self.search_in_texts(&texts_to_search, search, search_mode)
     }
 
+    /// Best match quality of this filter's search text against the episode.
+    ///
+    /// Returns `1.0` for an exact substring or a regex match, the highest
+    /// fuzzy similarity above the configured threshold, and `None` when the
+    /// filter carries no search text or the episode does not match it. Search
+    /// fields bound what is compared, so a stronger match outside the selected
+    /// fields cannot outrank one inside them (issue #1431).
+    #[must_use]
+    pub fn match_score(&self, episode: &Episode) -> Option<f64> {
+        let search = self.search_text.as_deref()?;
+        let search_mode = self.search_mode.as_ref().unwrap_or(&SearchMode::Exact);
+        let search_fields = self
+            .search_fields
+            .as_deref()
+            .unwrap_or(&[SearchField::Description]);
+        let texts_to_search = self.collect_searchable_texts(episode, search_fields);
+
+        best_match_score(&texts_to_search, search, search_mode)
+    }
+
     /// Collect texts from episode based on selected fields
     fn collect_searchable_texts<'a>(
         &self,
@@ -179,6 +201,7 @@ impl EpisodeFilter {
                 }
                 SearchField::Tags => {
                     texts.extend(episode.context.tags.iter().map(String::as_str));
+                    texts.extend(episode.tags.iter().map(String::as_str));
                 }
                 SearchField::Domain => {
                     texts.push(episode.context.domain.as_str());
@@ -187,6 +210,7 @@ impl EpisodeFilter {
                     texts.push(episode.task_description.as_str());
                     texts.push(episode.context.domain.as_str());
                     texts.extend(episode.context.tags.iter().map(String::as_str));
+                    texts.extend(episode.tags.iter().map(String::as_str));
                     self.collect_step_texts(episode, &mut texts);
                     self.collect_outcome_text(episode, &mut texts);
                 }
@@ -231,27 +255,7 @@ impl EpisodeFilter {
 
     /// Search for query in collected texts based on search mode
     fn search_in_texts(&self, texts: &[&str], query: &str, mode: &SearchMode) -> bool {
-        match mode {
-            SearchMode::Exact => {
-                let search_lower = query.to_lowercase();
-                texts
-                    .iter()
-                    .any(|text| text.to_lowercase().contains(&search_lower))
-            }
-            SearchMode::Fuzzy { threshold } => texts.iter().any(|text| {
-                // Try both direct match and search in text
-                fuzzy_match(text, query, *threshold).is_some()
-                    || !fuzzy_search_in_text(text, query, *threshold).is_empty()
-            }),
-            SearchMode::Regex => {
-                // Try regex search on each text
-                texts.iter().any(|text| {
-                    regex_search(text, query)
-                        .map(|matches| !matches.is_empty())
-                        .unwrap_or(false)
-                })
-            }
-        }
+        best_match_score(texts, query, mode).is_some()
     }
 
     /// Apply this filter to a collection of episodes
@@ -274,5 +278,55 @@ impl EpisodeFilter {
     #[must_use]
     pub fn count_matches(&self, episodes: &[Episode]) -> usize {
         episodes.iter().filter(|e| self.matches(e)).count()
+    }
+}
+
+/// Whether either tag collection of `episode` carries `tag`.
+///
+/// Episodes hold user-managed tags (`episode.tags`) and context tags
+/// (`episode.context.tags`); a filter must honour both (issue #1432).
+fn episode_has_tag(episode: &Episode, tag: &str) -> bool {
+    episode.tags.iter().any(|stored| stored == tag)
+        || episode.context.tags.iter().any(|stored| stored == tag)
+}
+
+/// The higher of two optional scores.
+fn max_score(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+/// Best match quality of `query` across `texts` for the given search mode.
+fn best_match_score(texts: &[&str], query: &str, mode: &SearchMode) -> Option<f64> {
+    match mode {
+        SearchMode::Exact => {
+            let search_lower = query.to_lowercase();
+            texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(&search_lower))
+                .then_some(1.0)
+        }
+        SearchMode::Fuzzy { threshold } => texts.iter().fold(None, |best, text| {
+            let within = fuzzy_search_in_text(text, query, *threshold)
+                .into_iter()
+                .map(|(_, score)| score)
+                .fold(None, |best, score| max_score(best, Some(score)));
+            max_score(
+                best,
+                max_score(fuzzy_match(text, query, *threshold), within),
+            )
+        }),
+        SearchMode::Regex => texts
+            .iter()
+            .any(|text| {
+                regex_search(text, query)
+                    .map(|matches| !matches.is_empty())
+                    .unwrap_or(false)
+            })
+            .then_some(1.0),
     }
 }

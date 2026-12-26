@@ -40,6 +40,10 @@ impl SelfLearningMemory {
     ///
     /// Returns `Error::NotFound` if the episode doesn't exist in any storage backend.
     /// Returns the backend's own error if reading the episode fails.
+    /// Waits for the durable writes already queued for this episode before it
+    /// touches the tiers, and tombstones the id so a stale re-enqueue is rejected
+    /// (issue #1417); the tombstone is lifted when a tier fails to delete.
+    ///
     /// Returns [`Error::PartialDeletion`] when at least one backend still holds the
     /// episode, or when a reference could not be reclaimed after the episode's own
     /// rows were gone, listing every failed step. The call is safe to retry: a
@@ -119,6 +123,15 @@ impl SelfLearningMemory {
             return Ok(());
         }
 
+        // Order this deletion after the durable writes already queued for this
+        // id (issue #1417): completion returns once a write is *enqueued*, so a
+        // delete that ran first would be undone by the pending upsert. The
+        // barrier also tombstones the id, so a stale re-enqueue for it is
+        // rejected instead of resurrecting the row. Other ids keep draining.
+        if let Some(queue) = &self.durable_write_queue {
+            queue.begin_deletion(episode_id).await;
+        }
+
         // Every distinct tier must agree before the deletion counts as done: a tier
         // that still holds the episode would serve it again on the next read.
         let mut failures = Vec::new();
@@ -134,6 +147,11 @@ impl SelfLearningMemory {
             }
         }
         if !failures.is_empty() {
+            // The episode still exists in a tier, so lift the tombstone: a later
+            // completion for it must be persisted normally (issue #1417).
+            if let Some(queue) = &self.durable_write_queue {
+                queue.abort_deletion(episode_id).await;
+            }
             // In-memory state stays untouched: at least one tier still serves this
             // episode, so dropping the copy would hide the record until the next read
             // resurrects it from the tier that failed.

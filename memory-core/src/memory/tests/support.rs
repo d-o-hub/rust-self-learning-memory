@@ -5,11 +5,12 @@
 //! focused mock does not repeat the twelve forwarding methods of
 //! [`StorageBackend`] per test module (issue #1380, LESSON-095).
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::Episode;
@@ -34,6 +35,18 @@ pub(crate) struct RecordingBackend {
     projection_calls: AtomicUsize,
     episode_reads: AtomicUsize,
     episode_writes: AtomicUsize,
+    /// Ids whose writes park until [`Self::release`] (issue #1417 tests).
+    gates: Mutex<HashMap<Uuid, Arc<Notify>>>,
+    /// Signalled when a write reaches this tier, parked or not.
+    entered: Arc<Notify>,
+    /// How many upcoming writes fail before committing.
+    fail_next_writes: AtomicUsize,
+    /// How many upcoming deletes fail.
+    fail_next_deletes: AtomicUsize,
+    /// Ids a delete removed from this tier.
+    deleted: Mutex<HashSet<Uuid>>,
+    /// Ids a write recreated after that delete.
+    resurrections: Mutex<Vec<Uuid>>,
 }
 
 impl RecordingBackend {
@@ -48,6 +61,12 @@ impl RecordingBackend {
             projection_calls: AtomicUsize::new(0),
             episode_reads: AtomicUsize::new(0),
             episode_writes: AtomicUsize::new(0),
+            gates: Mutex::new(HashMap::new()),
+            entered: Arc::new(Notify::new()),
+            fail_next_writes: AtomicUsize::new(0),
+            fail_next_deletes: AtomicUsize::new(0),
+            deleted: Mutex::new(HashSet::new()),
+            resurrections: Mutex::new(Vec::new()),
         }
     }
 
@@ -90,6 +109,46 @@ impl RecordingBackend {
     pub(crate) fn episode_writes(&self) -> usize {
         self.episode_writes.load(Ordering::SeqCst)
     }
+
+    /// Park every write for `id` until [`Self::release`] is called for it.
+    pub(crate) fn gate(&self, id: Uuid) {
+        self.gates
+            .lock()
+            .expect("gates")
+            .insert(id, Arc::new(Notify::new()));
+    }
+
+    /// Let the parked write for `id` proceed.
+    pub(crate) fn release(&self, id: Uuid) {
+        if let Some(gate) = self.gates.lock().expect("gates").get(&id) {
+            gate.notify_one();
+        }
+    }
+
+    /// Resolve once a write has reached this tier (parked or not).
+    pub(crate) async fn wait_until_writing(&self) {
+        self.entered.notified().await;
+    }
+
+    /// Fail the next `attempts` writes instead of committing them.
+    pub(crate) fn fail_next_writes(&self, attempts: usize) {
+        self.fail_next_writes.store(attempts, Ordering::SeqCst);
+    }
+
+    /// Fail the next `attempts` deletes.
+    pub(crate) fn fail_next_deletes(&self, attempts: usize) {
+        self.fail_next_deletes.store(attempts, Ordering::SeqCst);
+    }
+
+    /// Whether this tier currently holds `id`.
+    pub(crate) fn holds(&self, id: Uuid) -> bool {
+        self.episodes.lock().expect("episode map").contains_key(&id)
+    }
+
+    /// Ids a write recreated after a delete removed them.
+    pub(crate) fn resurrected_ids(&self) -> Vec<Uuid> {
+        self.resurrections.lock().expect("resurrections").clone()
+    }
 }
 
 #[async_trait]
@@ -103,7 +162,27 @@ impl StorageBackendCapabilities for RecordingBackend {
 impl StorageBackend for RecordingBackend {
     async fn store_episode(&self, episode: &Episode) -> crate::Result<()> {
         self.episode_writes.fetch_add(1, Ordering::SeqCst);
-        self.noop.store_episode(episode).await
+        self.entered.notify_waiters();
+
+        let id = episode.episode_id;
+        let gate = self.gates.lock().expect("gates").get(&id).cloned();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+
+        if self.fail_next_writes.load(Ordering::SeqCst) > 0 {
+            self.fail_next_writes.fetch_sub(1, Ordering::SeqCst);
+            return Err(Error::Storage("scripted durable write failure".to_string()));
+        }
+
+        if self.deleted.lock().expect("deleted").contains(&id) {
+            self.resurrections.lock().expect("resurrections").push(id);
+        }
+        self.episodes
+            .lock()
+            .expect("episode map")
+            .insert(id, episode.clone());
+        Ok(())
     }
 
     async fn get_episode(&self, id: Uuid) -> crate::Result<Option<Episode>> {
@@ -115,7 +194,13 @@ impl StorageBackend for RecordingBackend {
     }
 
     async fn delete_episode(&self, id: Uuid) -> crate::Result<()> {
-        self.noop.delete_episode(id).await
+        if self.fail_next_deletes.load(Ordering::SeqCst) > 0 {
+            self.fail_next_deletes.fetch_sub(1, Ordering::SeqCst);
+            return Err(Error::Storage("scripted delete failure".to_string()));
+        }
+        self.episodes.lock().expect("episode map").remove(&id);
+        self.deleted.lock().expect("deleted").insert(id);
+        Ok(())
     }
 
     async fn store_pattern(&self, pattern: &crate::Pattern) -> crate::Result<()> {

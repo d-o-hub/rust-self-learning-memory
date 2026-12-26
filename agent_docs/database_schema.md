@@ -52,6 +52,12 @@ modification-ordered pages that feed `storage sync` and backup export — hydrat
 the normalized tags and the evidence, and a tag-read failure is an error rather
 than an empty tag set.
 
+**Deletion ordering (issue #1417).** Completion returns once a durable write is
+*enqueued*, so `delete_episode` first tombstones the id and waits until no queued,
+in-flight or retry-pending write for that id remains before it touches the tiers.
+The wait is per episode id, and the tombstone is lifted when a tier refuses the
+deletion, so the episode stays writable while it still exists.
+
 ### Steps Table
 ```sql
 CREATE TABLE IF NOT EXISTS steps (

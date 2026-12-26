@@ -75,10 +75,6 @@
     reason = "extension comparison kept simple"
 )]
 #![expect(
-    clippy::cast_lossless,
-    reason = "explicit widening casts document intent"
-)]
-#![expect(
     clippy::fn_params_excessive_bools,
     reason = "boolean flags are part of the API"
 )]

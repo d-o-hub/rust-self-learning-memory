@@ -127,6 +127,99 @@ mod cache_tests {
     }
 
     #[test]
+    fn unequal_keys_with_equal_hashes_do_not_share_a_result() {
+        // Every identity lands in the same bucket, so only the full key can
+        // separate these entries (issue #1424).
+        let cache = QueryCache::with_colliding_hasher(8, DEFAULT_CACHE_TTL);
+        let first = CacheKey::new("first query".to_string());
+        let second = CacheKey::new("second query".to_string());
+        let first_episode = create_test_episode("11111111-1111-1111-1111-111111111111");
+        let second_episode = create_test_episode("22222222-2222-2222-2222-222222222222");
+
+        cache.put(first.clone(), vec![Arc::clone(&first_episode)]);
+        cache.put(second.clone(), vec![Arc::clone(&second_episode)]);
+
+        assert_eq!(
+            cache.size(),
+            2,
+            "distinct identities occupy distinct entries"
+        );
+
+        let hit = cache.get(&first).expect("first query hits");
+        assert_eq!(hit[0].episode_id, first_episode.episode_id);
+
+        let hit = cache.get(&second).expect("second query hits");
+        assert_eq!(hit[0].episode_id, second_episode.episode_id);
+    }
+
+    #[test]
+    fn bookkeeping_is_bounded_by_live_entries() {
+        let cache = QueryCache::with_capacity_and_ttl(2, DEFAULT_CACHE_TTL);
+
+        for index in 0..500 {
+            let domain = format!("domain-{}", index % 10);
+            let key = CacheKey::new(format!("query{index}"))
+                .with_domain(Some(domain))
+                .with_language(Some(format!("lang-{}", index % 7)));
+            cache.put(
+                key,
+                vec![create_test_episode("33333333-3333-3333-3333-333333333333")],
+            );
+        }
+
+        let (memberships, invalidated) = cache.bookkeeping_sizes();
+        assert_eq!(cache.size(), 2);
+        assert!(
+            memberships <= 2,
+            "domain index grew to {memberships} memberships for 2 live entries"
+        );
+        assert_eq!(
+            invalidated, 0,
+            "no marker for a key that was never invalidated"
+        );
+    }
+
+    #[test]
+    fn a_fresh_put_makes_an_invalidated_key_readable_again() {
+        let cache = QueryCache::new();
+        let key = CacheKey::new("query1".to_string()).with_domain(Some("web".to_string()));
+
+        cache.put(key.clone(), vec![create_test_episode("ep1")]);
+        cache.invalidate_domain("web");
+        assert!(cache.get(&key).is_none(), "invalidated entry is a miss");
+
+        cache.put(key.clone(), vec![create_test_episode("ep1")]);
+        assert!(
+            cache.get(&key).is_some(),
+            "fresh data must clear the stale marker"
+        );
+    }
+
+    #[test]
+    fn invalidating_an_evicted_domain_touches_only_live_entries() {
+        let cache = QueryCache::with_capacity_and_ttl(1, DEFAULT_CACHE_TTL);
+        let evicted = CacheKey::new("gone".to_string()).with_domain(Some("web".to_string()));
+        let survivor = CacheKey::new("live".to_string()).with_domain(Some("data".to_string()));
+
+        cache.put(evicted.clone(), vec![create_test_episode("ep1")]);
+        cache.put(survivor.clone(), vec![create_test_episode("ep2")]);
+        assert_eq!(cache.size(), 1, "the first entry was evicted");
+
+        cache.invalidate_domain("web");
+
+        assert_eq!(
+            cache.bookkeeping_sizes(),
+            (1, 0),
+            "the evicted domain membership and marker are retired"
+        );
+        assert!(
+            cache.get(&survivor).is_some(),
+            "an unrelated domain still hits"
+        );
+        assert_eq!(cache.effective_size(), 1);
+    }
+
+    #[test]
     fn test_cache_key_with_filters() {
         let key1 = CacheKey::new("test".to_string())
             .with_domain(Some("web".to_string()))

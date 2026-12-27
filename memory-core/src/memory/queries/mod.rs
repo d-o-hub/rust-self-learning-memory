@@ -51,6 +51,36 @@ fn merge_candidate_episode(
     }
 }
 
+/// Exhaustively scan one storage backend, merging every episode into `map`
+/// with revision-aware winner selection.
+///
+/// The single-pass [`StorageBackend::scan_all_episodes`] is preferred when the
+/// backend supports it, so the store is decoded once instead of once per page
+/// (issue #1446). Backends without it fall back to the bounded keyset loop.
+///
+/// # Errors
+///
+/// Storage read failures propagate; a failed scan never degrades into a
+/// partial successful result.
+async fn scan_backend_episodes(
+    backend: &Arc<dyn crate::StorageBackend>,
+    origin: crate::sync::EpisodeOrigin,
+    map: &mut HashMap<Uuid, (Arc<Episode>, crate::sync::EpisodeOrigin)>,
+) -> Result<()> {
+    match backend.scan_all_episodes().await {
+        Ok(episodes) => {
+            for episode in episodes {
+                merge_candidate_episode(map, episode, origin);
+            }
+            Ok(())
+        }
+        Err(Error::CapabilityUnavailable { .. }) => {
+            scan_backend_episodes_paged(backend, origin, map).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Exhaustively scan one storage backend using bounded, deterministic keyset
 /// pages, merging every episode into `map` with revision-aware winner selection.
 ///
@@ -59,7 +89,7 @@ fn merge_candidate_episode(
 /// Storage read failures propagate; a failed scan never degrades into a
 /// partial successful result. Backends without modification-watermark
 /// pagination fall back to a single start-time page (legacy behavior).
-async fn scan_backend_episodes(
+async fn scan_backend_episodes_paged(
     backend: &Arc<dyn crate::StorageBackend>,
     origin: crate::sync::EpisodeOrigin,
     map: &mut HashMap<Uuid, (Arc<Episode>, crate::sync::EpisodeOrigin)>,
@@ -133,9 +163,14 @@ pub async fn get_all_episodes(
         scan_backend_episodes(cache, EpisodeOrigin::Cache, &mut all_episodes).await?;
     }
 
-    // 3) Scan durable storage (Turso) exhaustively.
+    // 3) Scan durable storage (Turso) exhaustively, unless it is the handle we
+    // already scanned: a redb-only or Turso-only wiring fills both slots with
+    // one backend, and decoding that table twice is pure work (issue #1446).
     if let Some(turso) = turso_storage {
-        scan_backend_episodes(turso, EpisodeOrigin::Durable, &mut all_episodes).await?;
+        let already_scanned = cache_storage.is_some_and(|cache| Arc::ptr_eq(cache, turso));
+        if !already_scanned {
+            scan_backend_episodes(turso, EpisodeOrigin::Durable, &mut all_episodes).await?;
+        }
     }
 
     // 4) Update in-memory cache with winning episodes, ensuring newer in-memory values are preserved
@@ -402,3 +437,7 @@ pub fn cache_storage(
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "scan_tests.rs"]
+mod scan_tests;

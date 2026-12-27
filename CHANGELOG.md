@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
 ### Changed
 - The tracked `do-harness` pin moves to `v0.12.0` (no breaking changes; both compat
   probes recorded green against the published binary), and [`docs/cli.md`](docs/cli.md) is

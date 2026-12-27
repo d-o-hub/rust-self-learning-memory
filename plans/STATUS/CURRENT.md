@@ -1,10 +1,10 @@
 # Project Status — Self-Learning Memory System
 
-**Last Updated**: 2026-12-18
-**Released Version**: v0.2.1 (published 2026-12-18)
-**Workspace Version**: 0.2.2 (development)
+**Last Updated**: 2026-12-27
+**Released Version**: v0.2.2 (release preparation; tag and publication pending green main CI)
+**Workspace Version**: 0.2.2 (release preparation)
 **Edition**: Rust 2024 (toolchain pinned `1.99.1`)
-**Active plan**: post-`v0.2.0` development (`0.2.1`). `v0.2.0` shipped durable
+**Active plan**: post-`v0.2.1` development (`0.2.2`). `v0.2.0` shipped durable
 `EpisodeSummary` persistence and policy-driven retention cleanup (`WG-075`) across
 `do-memory-core`, `TursoStorage` (plus `ResilientStorage` and `CachedTursoStorage`),
 `RedbStorage`, `StorageSynchronizer`, `do-memory-cli` (`episode view`, `episode cleanup`,

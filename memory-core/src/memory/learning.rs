@@ -3,13 +3,23 @@
 use crate::error::{Error, Result};
 use crate::patterns::Pattern;
 use crate::types::TaskOutcome;
-use std::sync::Arc;
 use tracing::{debug, info, instrument, warn};
 use uuid::Uuid;
 
 use super::SelfLearningMemory;
 
 impl SelfLearningMemory {
+    /// Extract patterns and heuristics for an episode and persist them.
+    ///
+    /// Nothing is staged under a fallback-map guard: the records are written to
+    /// the backends first, then published in short merge-only critical sections,
+    /// so a map reader never waits behind a storage round trip (issue #1439) and
+    /// a concurrent insertion survives (the sections insert, never replace).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::IncompleteExtraction`] naming every record that did not
+    /// persist, and publishes no link or map entry for it (issue #1438).
     pub(super) async fn extract_patterns_sync(&self, episode_id: Uuid) -> Result<()> {
         // Get the episode Arc and clone it to work with Episode directly
         let episode_arc = {
@@ -29,28 +39,30 @@ impl SelfLearningMemory {
             "Extracted patterns synchronously"
         );
 
-        // Store patterns and link to episode
-        let mut patterns = self.patterns_fallback.write().await;
+        let mut failures: Vec<String> = Vec::new();
+        let mut published_patterns = Vec::new();
         let mut pattern_ids = Vec::new();
 
         for pattern in extracted_patterns {
             let pattern_id = pattern.id();
-            pattern_ids.push(pattern_id);
-
-            // Store in backends
-            if let Some(cache) = &self.cache_storage {
-                if let Err(e) = cache.store_pattern(&pattern).await {
-                    warn!("Failed to store pattern in cache: {}", e);
-                }
+            let tier_failures = self.store_pattern_everywhere(&pattern).await;
+            if tier_failures.is_empty() {
+                pattern_ids.push(pattern_id);
+                published_patterns.push((pattern_id, pattern));
+            } else {
+                failures.push(format!(
+                    "pattern {pattern_id}: {}",
+                    describe_tier_failures(&tier_failures)
+                ));
             }
+        }
 
-            if let Some(turso) = &self.turso_storage {
-                if let Err(e) = turso.store_pattern(&pattern).await {
-                    warn!("Failed to store pattern in Turso: {}", e);
-                }
+        // Publish the patterns that persisted, merging into the live map.
+        if !published_patterns.is_empty() {
+            let mut patterns = self.patterns_fallback.write().await;
+            for (pattern_id, pattern) in published_patterns {
+                patterns.insert(pattern_id, pattern);
             }
-
-            patterns.insert(pattern_id, pattern);
         }
 
         episode.patterns = pattern_ids;
@@ -63,30 +75,28 @@ impl SelfLearningMemory {
                     "Extracted heuristics synchronously"
                 );
 
-                // Store heuristics and link to episode
+                let mut published_heuristics = Vec::new();
                 let mut heuristic_ids = Vec::new();
-                let mut heuristics_map = self.heuristics_fallback.write().await;
 
-                for heuristic in &extracted_heuristics {
-                    heuristic_ids.push(heuristic.heuristic_id);
-
-                    // Store in backends
-                    if let Some(cache) = &self.cache_storage {
-                        #[expect(clippy::excessive_nesting)]
-                        if let Err(e) = cache.store_heuristic(heuristic).await {
-                            warn!("Failed to store heuristic in cache: {}", e);
-                        }
+                for heuristic in extracted_heuristics {
+                    let heuristic_id = heuristic.heuristic_id;
+                    let tier_failures = self.store_heuristic_everywhere(&heuristic).await;
+                    if tier_failures.is_empty() {
+                        heuristic_ids.push(heuristic_id);
+                        published_heuristics.push((heuristic_id, heuristic));
+                    } else {
+                        failures.push(format!(
+                            "heuristic {heuristic_id}: {}",
+                            describe_tier_failures(&tier_failures)
+                        ));
                     }
+                }
 
-                    if let Some(turso) = &self.turso_storage {
-                        #[expect(clippy::excessive_nesting)]
-                        if let Err(e) = turso.store_heuristic(heuristic).await {
-                            warn!("Failed to store heuristic in Turso: {}", e);
-                        }
+                if !published_heuristics.is_empty() {
+                    let mut heuristics_map = self.heuristics_fallback.write().await;
+                    for (heuristic_id, heuristic) in published_heuristics {
+                        heuristics_map.insert(heuristic_id, heuristic);
                     }
-
-                    // Store in in-memory fallback
-                    heuristics_map.insert(heuristic.heuristic_id, heuristic.clone());
                 }
 
                 episode.heuristics = heuristic_ids;
@@ -97,33 +107,56 @@ impl SelfLearningMemory {
             }
         }
 
-        // Update episode with pattern and heuristic IDs in storage backends
-        if let Some(cache) = &self.cache_storage {
-            if let Err(e) = cache.store_episode(&episode).await {
-                warn!(
-                    "Failed to update episode with patterns and heuristics in cache: {}",
-                    e
-                );
+        // Persist the episode's new links before publishing the copy: a link
+        // that did not reach every tier must not be readable after reopen
+        // (issue #1438). Routed like the completion write itself (#967).
+        if let Err(e) = self
+            .persist_episode_consistent(&episode, "pattern-link")
+            .await
+        {
+            failures.push(format!("episode {episode_id} pattern links: {e}"));
+        }
+
+        if failures.is_empty() {
+            return Ok(());
+        }
+
+        Err(Error::IncompleteExtraction {
+            episode_id,
+            failures,
+        })
+    }
+
+    /// Store one pattern in every distinct tier, returning the tiers that failed.
+    async fn store_pattern_everywhere(&self, pattern: &Pattern) -> Vec<(&'static str, String)> {
+        let mut failures = Vec::new();
+        for (role, tier) in self.distinct_storage_tiers() {
+            if let Err(e) = tier.store_pattern(pattern).await {
+                warn!(backend = role, pattern_id = %pattern.id(), error = %e, "Failed to store pattern");
+                failures.push((role, e.to_string()));
             }
         }
+        failures
+    }
 
-        // Re-persist the episode with pattern and heuristic IDs. Routed like
-        // the completion write itself (#967): queued when the background
-        // durable writer is enabled, synchronous otherwise, no-op without a
-        // durable backend. Best-effort here (warn-only), matching the
-        // pre-existing behavior of this path.
-        if let Err(e) = self.store_episode_durable(&episode).await {
-            warn!(
-                "Failed to update episode with patterns and heuristics in Turso: {}",
-                e
-            );
+    /// Store one heuristic in every distinct tier, returning the tiers that failed.
+    async fn store_heuristic_everywhere(
+        &self,
+        heuristic: &crate::patterns::Heuristic,
+    ) -> Vec<(&'static str, String)> {
+        let mut failures = Vec::new();
+        for (role, tier) in self.distinct_storage_tiers() {
+            if let Err(e) = tier.store_heuristic(heuristic).await {
+                warn!(
+                    backend = role,
+                    heuristic_id = %heuristic.heuristic_id,
+                    error = %e,
+                    "Failed to store heuristic"
+                );
+                failures.push((role, e.to_string()));
+            }
         }
-
-        // Re-insert the updated episode into the in-memory cache
-        let mut episodes = self.episodes_fallback.write().await;
-        episodes.insert(episode_id, Arc::new(episode));
-
-        Ok(())
+        failures
     }
 
     /// Store patterns (for use by async extraction workers)
@@ -154,49 +187,51 @@ impl SelfLearningMemory {
         };
         let mut episode = (*episode_arc).clone(); // Deref Arc<Episode> to Episode, then clone
 
-        let mut patterns = self.patterns_fallback.write().await;
+        // Stage outside any guard: no fallback-map lock is held across a
+        // storage await (issue #1439).
+        let mut failures: Vec<String> = Vec::new();
+        let mut published_patterns = Vec::new();
         let mut pattern_ids = Vec::new();
 
         for pattern in extracted_patterns {
             let pattern_id = pattern.id();
-            pattern_ids.push(pattern_id);
-
-            // Store in backends
-            if let Some(cache) = &self.cache_storage {
-                if let Err(e) = cache.store_pattern(&pattern).await {
-                    warn!("Failed to store pattern in cache: {}", e);
-                }
+            let tier_failures = self.store_pattern_everywhere(&pattern).await;
+            if tier_failures.is_empty() {
+                pattern_ids.push(pattern_id);
+                published_patterns.push((pattern_id, pattern));
+            } else {
+                failures.push(format!(
+                    "pattern {pattern_id}: {}",
+                    describe_tier_failures(&tier_failures)
+                ));
             }
+        }
 
-            if let Some(turso) = &self.turso_storage {
-                if let Err(e) = turso.store_pattern(&pattern).await {
-                    warn!("Failed to store pattern in Turso: {}", e);
-                }
+        if !published_patterns.is_empty() {
+            let mut patterns = self.patterns_fallback.write().await;
+            for (pattern_id, pattern) in published_patterns {
+                patterns.insert(pattern_id, pattern);
             }
-
-            patterns.insert(pattern_id, pattern);
         }
 
         episode.patterns = pattern_ids;
 
-        // Update episode with pattern IDs in storage backends
-        if let Some(cache) = &self.cache_storage {
-            if let Err(e) = cache.store_episode(&episode).await {
-                warn!("Failed to update episode with patterns in cache: {}", e);
-            }
+        // Persist the links before publishing the copy (issue #1438).
+        if let Err(e) = self
+            .persist_episode_consistent(&episode, "pattern-link")
+            .await
+        {
+            failures.push(format!("episode {episode_id} pattern links: {e}"));
         }
 
-        if let Some(turso) = &self.turso_storage {
-            if let Err(e) = turso.store_episode(&episode).await {
-                warn!("Failed to update episode with patterns in Turso: {}", e);
-            }
+        if failures.is_empty() {
+            return Ok(());
         }
 
-        // Re-insert the updated episode into the in-memory cache
-        let mut episodes = self.episodes_fallback.write().await;
-        episodes.insert(episode_id, Arc::new(episode));
-
-        Ok(())
+        Err(Error::IncompleteExtraction {
+            episode_id,
+            failures,
+        })
     }
 
     /// Re-run pattern extraction for an already-completed episode (ADR-076 §5).
@@ -372,4 +407,13 @@ impl SelfLearningMemory {
 
         Ok(())
     }
+}
+
+/// Render `(tier, error)` pairs as one readable line.
+fn describe_tier_failures(failures: &[(&'static str, String)]) -> String {
+    failures
+        .iter()
+        .map(|(role, error)| format!("{role} tier: {error}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

@@ -89,27 +89,9 @@ impl SelfLearningMemory {
             .metadata
             .insert("archived_at".to_string(), archived_timestamp.to_string());
 
-        // Update in all storage backends
-        // In-memory cache - re-insert with updated episode (can't mutate through Arc)
-        {
-            let mut episodes = self.episodes_fallback.write().await;
-            episodes.insert(episode_id, Arc::new(episode.clone()));
-        }
-
-        // Cache storage (redb)
-        if let Some(cache) = &self.cache_storage {
-            if let Err(e) = cache.store_episode(&episode).await {
-                warn!("Failed to update episode in cache storage: {}", e);
-            }
-        }
-
-        // Durable storage (Turso)
-        if let Some(turso) = &self.turso_storage {
-            if let Err(e) = turso.store_episode(&episode).await {
-                warn!("Failed to update episode in durable storage: {}", e);
-                return Err(e);
-            }
-        }
+        // Update in-memory and every distinct backend tier; a tier that refused
+        // the write is reported instead of being logged away (issue #1422).
+        self.persist_episode(&episode, "archive").await?;
 
         info!("Successfully archived episode: {}", episode_id);
         Ok(())
@@ -147,25 +129,7 @@ impl SelfLearningMemory {
         let mut episode = episode;
         episode.metadata.remove("archived_at");
 
-        // Update in all storage backends
-        // In-memory cache - re-insert with updated episode (can't mutate through Arc)
-        {
-            let mut episodes = self.episodes_fallback.write().await;
-            episodes.insert(episode_id, Arc::new(episode.clone()));
-        }
-
-        if let Some(cache) = &self.cache_storage {
-            if let Err(e) = cache.store_episode(&episode).await {
-                warn!("Failed to update episode in cache storage: {}", e);
-            }
-        }
-
-        if let Some(turso) = &self.turso_storage {
-            if let Err(e) = turso.store_episode(&episode).await {
-                warn!("Failed to update episode in durable storage: {}", e);
-                return Err(e);
-            }
-        }
+        self.persist_episode(&episode, "restore").await?;
 
         info!("Successfully restored episode: {}", episode_id);
         Ok(())
@@ -222,6 +186,19 @@ impl SelfLearningMemory {
         }
 
         if !changes_made {
+            // A retried edit after a partially persisted one must re-apply the
+            // write: the in-memory copy already holds the new value, so the
+            // comparison above cannot see the tier that still disagrees
+            // (issue #1422).
+            if self.pending_repairs.read().await.contains(&episode_id) {
+                debug!(
+                    "Repairing the incompletely persisted edit of episode: {}",
+                    episode_id
+                );
+                self.update_episode_in_storage(&episode).await?;
+                info!("Repaired episode: {}", episode_id);
+                return Ok(());
+            }
             debug!("No changes to apply for episode: {}", episode_id);
             return Ok(());
         }
@@ -233,29 +210,105 @@ impl SelfLearningMemory {
         Ok(())
     }
 
-    /// Helper to update episode in all storage backends
+    /// Helper to update episode in all storage backends.
+    ///
+    /// Every distinct tier is written once (an aliased handle is not written
+    /// twice), warm query results are invalidated once the change is visible
+    /// (issue #1421), and a tier that refused the write is reported as
+    /// [`Error::PartialWrite`] rather than logged away (issue #1422).
     pub(super) async fn update_episode_in_storage(&self, episode: &crate::Episode) -> Result<()> {
+        self.persist_episode(episode, "update").await
+    }
+
+    /// Write the episode to every distinct tier, publishing the in-memory copy
+    /// only once every tier accepted it.
+    ///
+    /// The pattern-link path uses this ordering because a published copy whose
+    /// links did not persist would be a dangling reference after reopen
+    /// (issue #1438).
+    pub(super) async fn persist_episode_consistent(
+        &self,
+        episode: &crate::Episode,
+        operation: &'static str,
+    ) -> Result<()> {
+        let mut failures = Vec::new();
+        for (role, tier) in self.distinct_storage_tiers() {
+            if let Err(e) = tier.store_episode(episode).await {
+                warn!(
+                    backend = role,
+                    episode_id = %episode.episode_id,
+                    error = %e,
+                    "Failed to persist episode"
+                );
+                failures.push((role, e.to_string()));
+            }
+        }
+
+        if !failures.is_empty() {
+            return Err(Error::PartialWrite {
+                episode_id: episode.episode_id,
+                operation,
+                failures: crate::error::DeletionFailures::new(failures),
+            });
+        }
+
+        {
+            let mut episodes = self.episodes_fallback.write().await;
+            episodes.insert(episode.episode_id, Arc::new(episode.clone()));
+        }
+        self.query_cache.invalidate_all();
+        self.pending_repairs
+            .write()
+            .await
+            .remove(&episode.episode_id);
+        Ok(())
+    }
+
+    /// Write one episode to memory and every distinct backend tier.
+    ///
+    /// The in-memory copy is published first, so a partial write is visible to
+    /// the rest of the process; the id is then remembered as needing repair so a
+    /// retried edit re-applies the write instead of short-circuiting as a no-op.
+    async fn persist_episode(
+        &self,
+        episode: &crate::Episode,
+        operation: &'static str,
+    ) -> Result<()> {
         let episode_id = episode.episode_id;
 
-        // Update in-memory cache
         {
             let mut episodes = self.episodes_fallback.write().await;
             episodes.insert(episode_id, Arc::new(episode.clone()));
         }
 
-        // Update cache storage
-        if let Some(cache) = &self.cache_storage {
-            if let Err(e) = cache.store_episode(episode).await {
-                warn!("Failed to update episode in cache storage: {}", e);
+        let mut failures = Vec::new();
+        for (role, tier) in self.distinct_storage_tiers() {
+            if let Err(e) = tier.store_episode(episode).await {
+                warn!(
+                    backend = role,
+                    episode_id = %episode_id,
+                    error = %e,
+                    "Failed to persist episode"
+                );
+                failures.push((role, e.to_string()));
             }
         }
 
-        // Update durable storage
-        if let Some(turso) = &self.turso_storage {
-            turso.store_episode(episode).await?;
+        // The change is visible for this process, so warm results must not
+        // outlive it - including a partially applied one (issue #1421).
+        self.query_cache.invalidate_all();
+
+        if failures.is_empty() {
+            self.pending_repairs.write().await.remove(&episode_id);
+            return Ok(());
         }
 
-        Ok(())
+        self.pending_repairs.write().await.insert(episode_id);
+        Err(Error::PartialWrite {
+            episode_id,
+            operation,
+            failures: crate::error::DeletionFailures::new(failures),
+        })
     }
 
     /// Update an episode directly with the episode struct.

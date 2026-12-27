@@ -3,7 +3,7 @@
 //! Query and filtering operations for episodes.
 
 use super::EpisodeQuery;
-use super::revision::EPISODE_REVISION_SELECT;
+use super::revision::{EPISODE_REVISION_SELECT, apply_revision_keyset};
 use crate::TursoStorage;
 use do_memory_core::{Episode, Error, Result, apply_query_limit as core_apply_limit};
 use tracing::{debug, info};
@@ -173,27 +173,20 @@ impl TursoStorage {
         let effective_limit = apply_query_limit(limit);
         let since_ms = since.timestamp_millis();
 
-        let mut sql = format!(
+        let sql = format!(
             "{EPISODE_REVISION_SELECT}
             FROM episode_revisions r
             JOIN episodes e ON e.episode_id = r.episode_id
             WHERE r.modified_at_ms >= ?"
         );
-
-        let mut params_vec: Vec<libsql::Value> = vec![since_ms.into()];
-
-        if let Some((cursor_at, cursor_id)) = cursor {
-            let cursor_ms = cursor_at.timestamp_millis();
-            sql.push_str(
-                " AND (r.modified_at_ms > ? OR (r.modified_at_ms = ? AND r.episode_id > ?))",
-            );
-            params_vec.push(cursor_ms.into());
-            params_vec.push(cursor_ms.into());
-            params_vec.push(cursor_id.to_string().into());
-        }
-
-        sql.push_str(" ORDER BY r.modified_at_ms ASC, r.episode_id ASC LIMIT ?");
-        params_vec.push((effective_limit as i64).into());
+        let (sql, params_vec) = apply_revision_keyset(
+            sql,
+            since_ms,
+            cursor,
+            effective_limit,
+            "r.modified_at_ms",
+            "r.episode_id",
+        );
 
         debug!(
             "Querying episodes modified since {} (limit: {}, cursor: {:?})",

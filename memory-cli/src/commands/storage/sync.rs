@@ -264,33 +264,12 @@ pub(super) async fn run_sync(
             break;
         };
         let page_len = page.len();
-        let mut episodes = Vec::new();
-        let mut deletions = Vec::new();
-        for change in &page {
-            match change {
-                EpisodeSyncChange::Upsert { episode, .. } => {
-                    episodes.push(episode.as_ref().clone());
-                }
-                EpisodeSyncChange::Delete { episode_id, .. } => deletions.push(*episode_id),
-            }
-        }
-
         if options.dry_run {
-            progress(&format!(
-                "Page {}: previewing {} episodes and {} deletions",
-                report.pages_scanned + 1,
-                episodes.len(),
-                deletions.len()
-            ));
-            for episode_id in deletions {
-                progress(&format!("Would delete episode {episode_id} from the cache"));
-                report.episodes_deleted += 1;
-            }
-            report.pages_scanned += 1;
-            if page_len < page_size {
+            let Some(next_cursor) = preview_page(&page, next, page_size, &mut report, progress)
+            else {
                 break;
-            }
-            cursor = Some(next);
+            };
+            cursor = Some(next_cursor);
             continue;
         }
 
@@ -324,6 +303,35 @@ pub(super) async fn run_sync(
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     report
+}
+
+fn preview_page(
+    page: &[EpisodeSyncChange],
+    next: (DateTime<Utc>, Uuid),
+    page_size: usize,
+    report: &mut SyncReport,
+    progress: &dyn Fn(&str),
+) -> Option<(DateTime<Utc>, Uuid)> {
+    let mut episode_count = 0;
+    let mut deletions = Vec::new();
+    for change in page {
+        match change {
+            EpisodeSyncChange::Upsert { .. } => episode_count += 1,
+            EpisodeSyncChange::Delete { episode_id, .. } => deletions.push(*episode_id),
+        }
+    }
+    progress(&format!(
+        "Page {}: previewing {} episodes and {} deletions",
+        report.pages_scanned + 1,
+        episode_count,
+        deletions.len()
+    ));
+    for episode_id in deletions {
+        progress(&format!("Would delete episode {episode_id} from the cache"));
+        report.episodes_deleted += 1;
+    }
+    report.pages_scanned += 1;
+    (page.len() >= page_size).then_some(next)
 }
 
 /// Degraded single-page path for a source without modification pagination.

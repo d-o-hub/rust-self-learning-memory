@@ -16,6 +16,31 @@ pub(crate) const EPISODE_REVISION_SELECT: &str = r#"SELECT e.episode_id, e.task_
                    e.salient_features,
                    r.modified_at_ms"#;
 
+pub(crate) fn apply_revision_keyset(
+    mut sql: String,
+    since_ms: i64,
+    cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+    effective_limit: usize,
+    watermark_column: &str,
+    episode_id_column: &str,
+) -> (String, Vec<libsql::Value>) {
+    let mut params_vec: Vec<libsql::Value> = vec![since_ms.into()];
+    if let Some((cursor_at, cursor_id)) = cursor {
+        let cursor_ms = cursor_at.timestamp_millis();
+        sql.push_str(&format!(
+            " AND ({watermark_column} > ? OR ({watermark_column} = ? AND {episode_id_column} > ?))"
+        ));
+        params_vec.push(cursor_ms.into());
+        params_vec.push(cursor_ms.into());
+        params_vec.push(cursor_id.to_string().into());
+    }
+    sql.push_str(&format!(
+        " ORDER BY {watermark_column} ASC, {episode_id_column} ASC LIMIT ?"
+    ));
+    params_vec.push((effective_limit as i64).into());
+    (sql, params_vec)
+}
+
 pub(crate) const RECORD_EPISODE_REVISION_SQL: &str = r#"
     INSERT INTO episode_revisions (episode_id, modified_at_ms)
     VALUES (

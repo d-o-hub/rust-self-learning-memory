@@ -121,12 +121,43 @@ pub enum Error {
         /// Backends that still hold the episode, each with its own error.
         failures: DeletionFailures,
     },
+
+    /// Pattern re-extraction persisted only part of its work (issue #1438).
+    ///
+    /// Each entry names the affected record, the operation that failed and the
+    /// tier that refused it, so a caller can report what is missing instead of
+    /// counting an incomplete repair as durable success.
+    #[error("incomplete pattern extraction for episode {episode_id}: {}", failures.join("; "))]
+    IncompleteExtraction {
+        /// Episode whose extraction is incomplete.
+        episode_id: Uuid,
+        /// One entry per failed record, naming the operation and the tier.
+        failures: Vec<String>,
+    },
+
+    /// An episode write reached only some of its storage tiers (issue #1422).
+    ///
+    /// The tiers that accepted the write already hold the new value and the
+    /// in-memory copy reflects it, so replaying the same edit converges. The
+    /// caller must not treat this as full success: a restart would revert to
+    /// whichever tier kept the old row.
+    #[error("incomplete {operation} of episode {episode_id}: {failures}")]
+    PartialWrite {
+        /// Episode whose write is incomplete.
+        episode_id: Uuid,
+        /// Operation that did not reach every tier (`update`, `archive`, `restore`).
+        operation: &'static str,
+        /// Backends that refused the write, each with its own error.
+        failures: DeletionFailures,
+    },
 }
 
-/// Storage tiers that still hold an episode after a partial deletion (issue #1328).
+/// Storage tiers that refused an operation on an episode.
 ///
 /// Each entry is a `(role, error)` pair. The role is `durable`, `cache`, or
-/// `storage` when both configured slots alias a single backend.
+/// `storage` when both configured slots alias a single backend. Used by
+/// [`Error::PartialDeletion`] (issue #1328) and [`Error::PartialWrite`]
+/// (issue #1422).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeletionFailures(Vec<(&'static str, String)>);
 
@@ -178,7 +209,11 @@ impl Error {
             | Error::Io(_)
             | Error::Embedding(_)
             // A retry finishes the tiers that already dropped the episode.
-            | Error::PartialDeletion { .. } => true,
+            | Error::PartialDeletion { .. }
+            // A retry re-applies the edit to the tier that refused it.
+            | Error::PartialWrite { .. }
+            // A retry re-extracts what did not persist.
+            | Error::IncompleteExtraction { .. } => true,
             // Non-recoverable errors
             Error::Learning(_)
             | Error::NotFound(_)

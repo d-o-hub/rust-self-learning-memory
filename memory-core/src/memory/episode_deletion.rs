@@ -146,6 +146,10 @@ impl SelfLearningMemory {
                 failures.push((*role, e.to_string()));
             }
         }
+        // A tier already dropped the row, so a warm snapshot must not serve it:
+        // invalidate before reporting either outcome (issue #1421).
+        self.query_cache.invalidate_all();
+
         if !failures.is_empty() {
             // The episode still exists in a tier, so lift the tombstone: a later
             // completion for it must be persisted normally (issue #1417).

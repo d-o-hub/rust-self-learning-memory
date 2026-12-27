@@ -66,7 +66,13 @@ mod feedback_revision;
 pub mod filters;
 mod init;
 mod learning;
+#[cfg(test)]
+#[path = "learning_write_tests.rs"]
+mod learning_write_tests;
 mod management;
+#[cfg(test)]
+#[path = "management_write_tests.rs"]
+mod management_write_tests;
 mod monitoring;
 mod op_journal;
 pub mod pattern_api;
@@ -83,6 +89,9 @@ pub mod step_buffer;
 mod tags;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "write_stub.rs"]
+mod write_stub;
 pub use init::default_db_path;
 pub mod types;
 pub mod validation;

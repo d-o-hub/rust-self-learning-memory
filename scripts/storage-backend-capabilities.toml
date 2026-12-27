@@ -294,6 +294,11 @@ name = "query_episodes_modified_since_paged"
 classification = "fail-closed"
 justification = "The default raises Error::CapabilityUnavailable with no capability predicate to name, so an unpaged backend cannot silently look exhausted; backends with watermark paging override it and callers fall back to the legacy query_episodes_since window."
 
+[[method]]
+name = "query_episode_changes_since_paged"
+classification = "genuinely-safe-default"
+justification = "Delegates to query_episodes_modified_since_paged and wraps each returned episode as an upsert; backends with durable deletion records override it, while unsupported paging continues to fail closed."
+
 # ---------------------------------------------------------------------------
 # Sync watermarks (#1330 moves the durable sync watermark onto StorageBackend so
 # every Arc<dyn StorageBackend> caller can resume instead of re-basing a time

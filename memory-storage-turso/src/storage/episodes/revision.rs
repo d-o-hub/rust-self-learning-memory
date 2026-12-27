@@ -6,6 +6,16 @@
 
 use do_memory_core::{Error, Result};
 
+pub(crate) const EPISODE_REVISION_SELECT: &str = r#"SELECT e.episode_id, e.task_type, e.task_description, e.context,
+                   e.start_time, e.end_time, e.steps, e.outcome, e.reward,
+                   e.reflection, e.patterns, e.heuristics,
+                   COALESCE(e.checkpoints, '[]') AS checkpoints,
+                   e.metadata, e.domain, e.language,
+                   e.archived_at,
+                   COALESCE(e.applied_patterns, '[]') AS applied_patterns,
+                   e.salient_features,
+                   r.modified_at_ms"#;
+
 pub(crate) const RECORD_EPISODE_REVISION_SQL: &str = r#"
     INSERT INTO episode_revisions (episode_id, modified_at_ms)
     VALUES (

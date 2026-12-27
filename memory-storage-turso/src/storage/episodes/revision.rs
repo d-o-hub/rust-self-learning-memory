@@ -16,6 +16,25 @@ pub(crate) const EPISODE_REVISION_SELECT: &str = r#"SELECT e.episode_id, e.task_
                    e.salient_features,
                    r.modified_at_ms"#;
 
+/// Build and parameterize a revision keyset query from a base SQL template.
+pub(crate) fn revision_keyset_query(
+    base_sql: &str,
+    since: chrono::DateTime<chrono::Utc>,
+    cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+    effective_limit: usize,
+    watermark_column: &str,
+    episode_id_column: &str,
+) -> (String, Vec<libsql::Value>) {
+    apply_revision_keyset(
+        base_sql.to_string(),
+        since.timestamp_millis(),
+        cursor,
+        effective_limit,
+        watermark_column,
+        episode_id_column,
+    )
+}
+
 pub(crate) fn apply_revision_keyset(
     mut sql: String,
     since_ms: i64,

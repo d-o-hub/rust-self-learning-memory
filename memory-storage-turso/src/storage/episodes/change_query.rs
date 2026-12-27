@@ -6,7 +6,7 @@ use do_memory_core::{Error, Result, apply_query_limit};
 use tracing::{debug, info};
 use uuid::Uuid;
 
-use super::revision::{EPISODE_REVISION_SELECT, apply_revision_keyset};
+use super::revision::{EPISODE_REVISION_SELECT, revision_keyset_query};
 use crate::TursoStorage;
 
 impl TursoStorage {
@@ -21,8 +21,7 @@ impl TursoStorage {
         limit: Option<usize>,
     ) -> Result<Vec<EpisodeSyncChange>> {
         let effective_limit = apply_query_limit(limit);
-        let since_ms = since.timestamp_millis();
-        let sql = format!(
+        let base_sql = format!(
             "SELECT * FROM (
                 {EPISODE_REVISION_SELECT},
                        r.episode_id AS change_episode_id
@@ -38,9 +37,9 @@ impl TursoStorage {
             ) AS episode_changes
             WHERE modified_at_ms >= ?"
         );
-        let (sql, params_vec) = apply_revision_keyset(
-            sql,
-            since_ms,
+        let (sql, params_vec) = revision_keyset_query(
+            &base_sql,
+            since,
             cursor,
             effective_limit,
             "modified_at_ms",

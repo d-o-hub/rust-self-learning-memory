@@ -19,6 +19,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ### Fixed
+- The query cache keys an entry by the whole request identity, not by its 64-bit hash (issue
+  #1424). Two different queries that collide on the hash previously shared one slot: the
+  second `put` overwrote the first, `get` returned the other query's episodes, and
+  invalidation marked the wrong key. The LRU, the per-domain index and the invalidation set
+  now hold the same `Arc<CacheKey>`, and a cache built with a hasher that maps every key to one
+  value keeps the two queries apart.
+- Query-cache bookkeeping stays bounded by the capacity it serves, and an overwrite is
+  readable again (issue #1425). Every eviction and expiry retires the dropped key's domain
+  membership and marker, so a cache of two entries holds two indexed keys over hundreds of
+  distinct queries; invalidating a domain marks only the entries still physically present, so
+  an already-evicted key leaves no marker behind, and a fresh `put` clears the marker that
+  made a previously invalidated key unreadable.
+- A retrieval no longer holds the episode-map guard across the query pipeline (issue #1423).
+  The completed-episode snapshot is copied under a scoped read guard and the ranking,
+  diversity and provider calls run without it, so an episode write during a slow query waits
+  for the copy instead of for the whole retrieval.
+- Pattern extraction and retrieval resolve scored episode ids through one lookup per query
+  (issue #1447). Diversity maximization and both remapping paths shared a linear scan of the
+  snapshot per candidate; they now share one `episode_id → Arc<Episode>` map, so the work is
+  quadratic no longer and a candidate whose episode left the snapshot is dropped, as before.
+- An exhaustive episode enumeration scans each backend once (issue #1446). When one handle
+  fills both the cache and durable slots — a redb-only or Turso-only wiring — the durable pass
+  is skipped instead of decoding the same table twice, and a backend that supports
+  `scan_all_episodes` is read in one pass, with the bounded keyset pages kept as the fallback
+  for a backend that reports the capability as unavailable.
+- Concurrent cold retrievals share one storage backfill (issue #1448). One caller leads the
+  backfill for the current cache generation and backend identity, the rest wait for it instead
+  of repeating the same reads, a backend aliased into both slots is read once, and a backfilled
+  corpus is not re-read for the following requests. A failed leader leaves the waiters to
+  retry, and the bookkeeping it exposes stays bounded.
+- Deleting an episode drops the warm query results that still contain it (issue #1421). The
+  query cache is invalidated before the delete outcome is reported, so a query issued after a
+  deletion — including one that only reached some tiers — cannot serve the removed episode from
+  a cached snapshot.
+- Episode writes report the tiers that refused them (issue #1422). `update`, `archive`,
+  `restore`, tag changes and the pattern-link write now return `Error::PartialWrite` naming the
+  episode, the operation and each refusing backend's own error, instead of logging the failure
+  and reporting success; the tiers that accepted the write keep it, the in-memory copy matches
+  them, the id is remembered and the next write of that episode repairs the tier, and an
+  aliased handle is written once.
+- `pattern extract` fails when a re-extraction was only partly persisted (issue #1438).
+  `re_extract_patterns` returns `Error::IncompleteExtraction` naming each pattern, heuristic or
+  episode link whose write a tier refused, and the command exits nonzero: a single episode
+  reports the refusal, and an `--all` run still prints every result before it fails on the
+  episodes that were not fully persisted, while an episode that legitimately yields no pattern
+  stays a success.
+- Pattern extraction no longer holds a fallback-map guard across a storage await (issue
+  #1439). Patterns and heuristics are written to every distinct tier first and published to
+  the in-memory maps afterwards, so a paused backend write blocks no reader and no concurrent
+  insertion; the episode's links are persisted before the copy is published, so a failed link
+  write leaves no dangling link behind and the retry links the record.
 - Every log command selects records from the requested window and filter, through one shared
   exhaustive episode enumeration (issue #1441). `--since` is parsed once as `<count><unit>`
   and rejects a malformed value instead of widening the query; `--filter` accepts `all`,

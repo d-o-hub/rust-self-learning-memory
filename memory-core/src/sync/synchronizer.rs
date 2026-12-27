@@ -10,14 +10,14 @@ use tracing::{debug, error, info};
 use uuid::Uuid;
 
 use super::checkpoint::{SyncDestination, SyncMode, select_start_watermark};
-use super::types::{SyncState, SyncStats};
+use super::types::{EpisodeSyncChange, SyncState, SyncStats};
 
 // ============================================================================
 // Timeout Constants
 // ============================================================================
 
 /// Timeout for sync episode operations (30 seconds)
-const SYNC_EPISODE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const SYNC_EPISODE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Timeout for sync all episodes operations (60 seconds)
 const SYNC_ALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -161,42 +161,6 @@ where
         Ok(select_start_watermark(mode, in_memory, durable, since))
     }
 
-    /// Fallback method to sync a chunk item by item when a batch operation fails.
-    async fn sync_chunk_fallback(
-        &self,
-        chunk: &[(crate::Episode, DateTime<Utc>)],
-        correlation_id: Uuid,
-        stats: &mut SyncStats,
-        page_errors: &mut usize,
-    ) {
-        for (episode, _modified_at) in chunk {
-            let episode_id = episode.episode_id;
-            match timeout(SYNC_EPISODE_TIMEOUT, self.redb.store_episode(episode)).await {
-                Ok(Ok(())) => stats.episodes_synced += 1,
-                Ok(Err(err)) => {
-                    error!(
-                        correlation_id = %correlation_id,
-                        "Failed to sync episode {}: {}",
-                        episode_id,
-                        err
-                    );
-                    stats.errors += 1;
-                    *page_errors += 1;
-                }
-                Err(_) => {
-                    error!(
-                        correlation_id = %correlation_id,
-                        "Timeout syncing episode {} after {:?}",
-                        episode_id,
-                        SYNC_EPISODE_TIMEOUT
-                    );
-                    stats.errors += 1;
-                    *page_errors += 1;
-                }
-            }
-        }
-    }
-
     /// Durably persist a fully-synced page, then advance the in-memory
     /// watermark. Persisting first means a storage failure leaves the prior
     /// watermark intact and the page is retried on the next run.
@@ -269,7 +233,11 @@ where
     }
 
     /// Best-effort mirror of an episode's semantic summary from durable storage to cache.
-    async fn sync_episode_summary_if_supported(&self, episode_id: Uuid, correlation_id: Uuid) {
+    pub(super) async fn sync_episode_summary_if_supported(
+        &self,
+        episode_id: Uuid,
+        correlation_id: Uuid,
+    ) {
         if !(self.turso.supports_episode_summaries() && self.redb.supports_episode_summaries()) {
             return;
         }
@@ -329,8 +297,8 @@ where
 
     /// Sync all episodes modified since the mode's starting watermark.
     ///
-    /// Pages through the source with a bounded keyset scan ordered by
-    /// `(modified_at, episode_id)`. The checkpoint of this synchronizer's
+    /// Pages through ordered upserts and confirmed deletions with a bounded
+    /// keyset scan ordered by `(modified_at, episode_id)`. The checkpoint of this synchronizer's
     /// [`SyncDestination`] advances only after a
     /// whole page is written successfully: a query error returns with the prior
     /// checkpoint intact, and a per-episode store error stops the loop before
@@ -357,7 +325,6 @@ where
     ) -> Result<SyncStats> {
         let correlation_id = Uuid::new_v4();
         let page_size = self.page_size;
-        let batch_size = self.batch_size;
 
         // Resume from this destination's checkpoint when it has one; `since` is
         // only the entry point for a bootstrap or an explicit rebuild.
@@ -376,86 +343,37 @@ where
             let mut page = match timeout(
                 SYNC_ALL_TIMEOUT,
                 self.turso
-                    .query_episodes_modified_since(watermark, cursor, Some(page_size)),
+                    .query_episode_changes_since(watermark, cursor, Some(page_size)),
             )
             .await
             {
                 Ok(Ok(page)) => page,
                 Ok(Err(e)) => {
-                    return Err(Error::Storage(format!("Error querying episodes: {e}")));
+                    return Err(Error::Storage(format!(
+                        "Error querying episode changes: {e}"
+                    )));
                 }
                 Err(_) => {
                     return Err(Error::Storage(format!(
-                        "Timeout querying episodes after {SYNC_ALL_TIMEOUT:?}"
+                        "Timeout querying episode changes after {SYNC_ALL_TIMEOUT:?}"
                     )));
                 }
             };
 
-            // Defensive normalisation: drop anything at or before the cursor and
-            // order by the keyset so the page bound and the new watermark are
-            // computed on the same, unambiguous order.
             if let Some((cursor_at, cursor_id)) = cursor {
-                page.retain(|(episode, modified_at)| {
-                    (*modified_at, episode.episode_id) > (cursor_at, cursor_id)
-                });
+                page.retain(|change| change.cursor() > (cursor_at, cursor_id));
             }
-            page.sort_by_key(|a| (a.1, a.0.episode_id));
+            page.sort_by_key(EpisodeSyncChange::cursor);
 
-            let Some(next_cursor) = page
-                .last()
-                .map(|(episode, modified_at)| (*modified_at, episode.episode_id))
-            else {
+            let Some(next_cursor) = page.last().map(EpisodeSyncChange::cursor) else {
                 break;
             };
-
             let page_len = page.len();
-            let mut page_errors = 0usize;
-
-            // Chunk page into batches for efficient write transaction usage
-            for chunk in page.chunks(batch_size) {
-                let episodes_chunk: Vec<_> = chunk.iter().map(|(ep, _)| ep.clone()).collect();
-                let batch_store_res = timeout(
-                    SYNC_EPISODE_TIMEOUT,
-                    self.redb.store_episodes_batch(&episodes_chunk),
-                )
+            let page_errors = self
+                .replay_page(&page, self.batch_size, correlation_id, &mut stats)
                 .await;
 
-                let needs_fallback = match batch_store_res {
-                    Ok(Ok(())) => {
-                        stats.episodes_synced += chunk.len();
-                        false
-                    }
-                    Ok(Err(e)) => {
-                        debug!(
-                            correlation_id = %correlation_id,
-                            "Batch store failed ({}), falling back to per-item sync for chunk of size {}",
-                            e, chunk.len()
-                        );
-                        true
-                    }
-                    Err(_) => {
-                        debug!(
-                            correlation_id = %correlation_id,
-                            "Batch store timed out after {:?}, falling back to per-item sync for chunk of size {}",
-                            SYNC_EPISODE_TIMEOUT, chunk.len()
-                        );
-                        true
-                    }
-                };
-
-                if needs_fallback {
-                    self.sync_chunk_fallback(chunk, correlation_id, &mut stats, &mut page_errors)
-                        .await;
-                }
-                for (ep, _) in chunk {
-                    self.sync_episode_summary_if_supported(ep.episode_id, correlation_id)
-                        .await;
-                }
-            }
-
             if page_errors > 0 {
-                // Do not advance past a page that was not fully written: the
-                // next run resumes from the previous watermark and retries it.
                 error!(
                     correlation_id = %correlation_id,
                     "Page from {} had {} errors; watermark stays at {}",
@@ -479,8 +397,8 @@ where
 
         info!(
             correlation_id = %correlation_id,
-            "Sync complete: {} episodes synced, {} errors, watermark at {}",
-            stats.episodes_synced, stats.errors, watermark
+            "Sync complete: {} episodes synced, {} deletions replayed, {} errors, watermark at {}",
+            stats.episodes_synced, stats.episodes_deleted, stats.errors, watermark
         );
 
         Ok(stats)

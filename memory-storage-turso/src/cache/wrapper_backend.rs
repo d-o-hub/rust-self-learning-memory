@@ -107,6 +107,18 @@ impl StorageBackend for CachedTursoStorage {
             .map_err(|e| Error::Storage(format!("Query error: {}", e)))
     }
 
+    async fn query_episode_changes_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<do_memory_core::sync::EpisodeSyncChange>> {
+        self.storage
+            .query_episode_changes_since(since, cursor, limit)
+            .await
+            .map_err(|e| Error::Storage(format!("Query error: {}", e)))
+    }
+
     async fn load_sync_watermark(
         &self,
         destination: &SyncDestination,
@@ -305,6 +317,18 @@ impl SyncWatermarkBackend for CachedTursoStorage {
     ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
         self.storage
             .query_episodes_modified_since(since, cursor, limit)
+            .await
+            .map_err(|e| Error::Storage(format!("Query error: {}", e)))
+    }
+
+    async fn query_episode_changes_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<do_memory_core::sync::EpisodeSyncChange>> {
+        self.storage
+            .query_episode_changes_since(since, cursor, limit)
             .await
             .map_err(|e| Error::Storage(format!("Query error: {}", e)))
     }

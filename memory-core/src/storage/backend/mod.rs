@@ -23,7 +23,7 @@ use crate::memory::attribution::{
 use crate::memory::checkpoint::CheckpointMeta;
 use crate::procedural::ProceduralMemory;
 use crate::semantic::EpisodeSummary;
-use crate::sync::SyncDestination;
+use crate::sync::{EpisodeSyncChange, SyncDestination};
 use crate::{Episode, Error, Heuristic, Pattern, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -132,6 +132,28 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         ))
     }
 
+    /// Query ordered episode upserts and confirmed deletions.
+    ///
+    /// The default preserves the upsert-only contract for backends without
+    /// durable deletion records.
+    async fn query_episode_changes_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<EpisodeSyncChange>> {
+        let page = self
+            .query_episodes_modified_since_paged(since, cursor, limit)
+            .await?;
+        Ok(page
+            .into_iter()
+            .map(|(episode, modified_at)| EpisodeSyncChange::Upsert {
+                episode: Box::new(episode),
+                modified_at,
+            })
+            .collect())
+    }
+
     /// Read every stored episode in one pass, ordered by `(modified_at, episode_id)`.
     ///
     /// Full backups avoid decoding the table once per page (#1386). Fail on
@@ -142,33 +164,12 @@ pub trait StorageBackend: StorageBackendCapabilities + Send + Sync {
         Err(Error::capability_unavailable("scan_all_episodes"))
     }
 
-    /// Load the durably persisted incremental-sync watermark of `destination`,
-    /// if any.
+    /// Load the destination's durable, inclusive incremental-sync watermark.
     ///
-    /// The watermark is the highest `(modified_at, episode_id)` key that a
-    /// synchronizer has fully written to that cache. Persisting it next to the
-    /// data lets an interrupted run resume from durable progress instead of
-    /// guessing a time window: a window shorter than the downtime re-bases
-    /// forward and silently skips modifications.
-    ///
-    /// It is scoped by [`SyncDestination`] because one source-side figure would
-    /// belong to whichever cache wrote it last: a replacement cache attached to
-    /// a source that already synced a different cache would inherit progress it
-    /// never made and skip everything older than it (issue #1331). Implementations
-    /// must key the record by [`SyncDestination::metadata_key`], so the legacy
-    /// key is never read for a scoped destination.
-    ///
-    /// The default returns `Ok(None)` — "no durable progress recorded" — which
-    /// makes a caller start from its baseline rather than skip; backends with
-    /// durable metadata (Turso, redb) override it. See
-    /// [`StorageBackendCapabilities::supports_sync_watermarks`] for the
-    /// distinction between "no watermark yet" and "cannot persist one".
-    ///
-    /// The methods live on `StorageBackend` rather than on the sync-only
-    /// [`SyncWatermarkBackend`](crate::storage::SyncWatermarkBackend) because
-    /// every caller holds an `Arc<dyn StorageBackend>`; a capability reachable
-    /// only through a stricter trait bound forced callers to re-implement
-    /// incremental sync with `query_episodes_since` (issue #1330).
+    /// Implementations key the record by [`SyncDestination::metadata_key`] so
+    /// each cache resumes independently. The default returns `Ok(None)`, which
+    /// starts from the caller's baseline. These methods live on
+    /// `StorageBackend` because sync callers hold `Arc<dyn StorageBackend>`.
     ///
     /// # Errors
     ///

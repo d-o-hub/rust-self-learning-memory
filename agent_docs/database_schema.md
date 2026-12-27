@@ -52,6 +52,16 @@ modification-ordered pages that feed `storage sync` and backup export — hydrat
 the normalized tags and the evidence, and a tag-read failure is an error rather
 than an empty tag set.
 
+**Sync deletion tombstones (issue #1444).** `episode_tombstones` is the durable deletion log,
+independent of the live `episode_revisions` rows. Deleting an existing episode writes its
+tombstone and removes the live revision in one transaction; both tables share a monotonic
+sequence. Recreation advances the live revision without erasing the tombstone, so the sync
+change query replays the delete and later upsert in order, including during a full rebuild.
+Incremental and full sync advance each destination checkpoint only after the whole page.
+Absence from a bounded page is never a deletion, and unrelated local-only cache rows are not
+removed. The older upsert-only modification query keeps its inner join for backup and
+retrieval scans.
+
 **Deletion ordering (issue #1417).** Completion returns once a durable write is
 *enqueued*, so `delete_episode` first tombstones the id and waits until no queued,
 in-flight or retry-pending write for that id remains before it touches the tiers.

@@ -3,6 +3,7 @@
 //! Episode CRUD operations and query functionality.
 
 pub mod cascade;
+mod change_query;
 pub mod cleanup;
 pub mod compression;
 pub mod crud;

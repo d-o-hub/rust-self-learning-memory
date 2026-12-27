@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`sha256 e57a571d…`), not from a local build of the same version (LESSON-102).
 
 ### Fixed
+- Turso deletion sync now propagates confirmed deletes to previously synced redb caches
+  (issue #1444). Deletes write a durable `episode_tombstones` row and remove the live
+  revision; incremental and full sync replay ordered upserts and deletions before advancing each
+  destination's checkpoint, retries are idempotent, same-id recreation syncs normally, and
+  unrelated local-only cache rows survive. `storage sync --dry-run` previews deletions without
+  writing or advancing the watermark, and JSON/human results include `episodes_deleted`.
 - The query cache keys an entry by the whole request identity, not by its 64-bit hash (issue
   #1424). Two different queries that collide on the hash previously shared one slot: the
   second `put` overwrote the first, `get` returned the other query's episodes, and

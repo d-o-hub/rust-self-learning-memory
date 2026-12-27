@@ -12,6 +12,7 @@
 //! attached cache would inherit progress it never made and silently skip
 //! everything older than it.
 
+use crate::sync::EpisodeSyncChange;
 use crate::{Episode, Error, Result};
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -63,5 +64,26 @@ pub trait SyncWatermarkBackend: Send + Sync {
              query_episodes_modified_since is required for incremental sync"
                 .to_string(),
         ))
+    }
+
+    /// Query ordered episode upserts and confirmed deletions.
+    ///
+    /// Backends without deletion records retain the upsert-only behavior.
+    async fn query_episode_changes_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<EpisodeSyncChange>> {
+        let page = self
+            .query_episodes_modified_since(since, cursor, limit)
+            .await?;
+        Ok(page
+            .into_iter()
+            .map(|(episode, modified_at)| EpisodeSyncChange::Upsert {
+                episode: Box::new(episode),
+                modified_at,
+            })
+            .collect())
     }
 }

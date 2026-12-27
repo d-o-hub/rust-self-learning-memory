@@ -40,6 +40,10 @@ impl TursoStorage {
                 .await?;
             self.execute_with_retry(conn, schema::CREATE_EPISODE_REVISIONS_WATERMARK_INDEX)
                 .await?;
+            self.execute_with_retry(conn, schema::CREATE_EPISODE_TOMBSTONES_TABLE)
+                .await?;
+            self.execute_with_retry(conn, schema::CREATE_EPISODE_TOMBSTONES_WATERMARK_INDEX)
+                .await?;
             self.execute_with_retry(conn, schema::CREATE_PATTERNS_TABLE)
                 .await?;
             self.execute_with_retry(conn, schema::CREATE_HEURISTICS_TABLE)

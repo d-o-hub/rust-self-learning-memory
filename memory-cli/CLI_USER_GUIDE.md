@@ -362,11 +362,19 @@ do-memory-cli --format json storage stats
 
 #### `do-memory-cli storage sync`
 
-Synchronize data between storage backends.
+Synchronize episode changes from the Turso source into the redb cache. Incremental sync
+resumes from the destination's durable watermark; `--force` rescans the complete change
+stream. Both modes replay confirmed deletions as well as upserts. A missing source row is
+never treated as a deletion, so unrelated local-only cache rows survive. Re-creating an
+episode id after its deletion synced is supported.
 
 **Options:**
-- `--force`: Force full synchronization
-- `--dry-run`: Preview sync operation
+- `--force`: Force full synchronization, including durable deletion records
+- `--dry-run`: Scan and preview changes, including `episodes_deleted`, without writing to the
+  cache or advancing the durable watermark
+
+The JSON and human results report `episodes_synced` and `episodes_deleted`. A failed deletion
+leaves the checkpoint before that page so a later run retries it idempotently.
 
 **Examples:**
 ```bash
@@ -915,7 +923,7 @@ model = "sentence-transformers/all-MiniLM-L6-v2"
 dimension = 384
 ```
 
-**Pros:** Free, no API key needed, works offline  
+**Pros:** Free, no API key needed, works offline
 **Cons:** Slower than cloud providers, requires local-embeddings feature
 
 #### OpenAI Provider (Recommended)
@@ -933,7 +941,7 @@ api_key_env = "OPENAI_API_KEY"
 export OPENAI_API_KEY="sk-your-key-here"
 ```
 
-**Pros:** Fast, reliable, best quality  
+**Pros:** Fast, reliable, best quality
 **Cons:** Costs $0.02 per 1M tokens
 
 #### Mistral Provider
@@ -1060,4 +1068,3 @@ do-memory-cli episode search "user authentication" --limit 5
 - See `do-memory-core/QUICK_START_EMBEDDINGS.md` for code examples
 - Run `do-memory-cli embedding test` to verify your setup
 - Try semantic search: `do-memory-cli episode search "your query"`
-

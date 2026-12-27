@@ -54,7 +54,7 @@ fn merge_candidate_episode(
 /// Exhaustively scan one storage backend, merging every episode into `map`
 /// with revision-aware winner selection.
 ///
-/// The single-pass [`StorageBackend::scan_all_episodes`] is preferred when the
+/// The single-pass [`crate::StorageBackend::scan_all_episodes`] is preferred when the
 /// backend supports it, so the store is decoded once instead of once per page
 /// (issue #1446). Backends without it fall back to the bounded keyset loop.
 ///

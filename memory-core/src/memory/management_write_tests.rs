@@ -4,7 +4,7 @@
 //! invalidation of issue #1421.
 
 use super::SelfLearningMemory;
-use super::write_stub::{RecordingBackend, WriteOp, completed_episode};
+use super::write_stub::{RecordingBackend, StubOp, completed_episode};
 use crate::Error;
 use crate::types::MemoryConfig;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn memory_with(durable: Arc<RecordingBackend>, cache: Arc<RecordingBackend>) -> 
 async fn a_cache_only_failure_is_reported_not_logged() {
     let durable = Arc::new(RecordingBackend::new());
     let cache = Arc::new(RecordingBackend::new());
-    cache.refuse(WriteOp::StoreEpisode);
+    cache.refuse(StubOp::Episode);
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
 
     let episode = completed_episode();
@@ -51,7 +51,7 @@ async fn a_durable_failure_keeps_its_own_error_text() {
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
     let id = seed(&memory).await;
 
-    durable.refuse(WriteOp::StoreEpisode);
+    durable.refuse(StubOp::Episode);
     let error = memory
         .archive_episode(id)
         .await
@@ -73,7 +73,7 @@ async fn archive_restore_and_tag_changes_report_incomplete_writes() {
 
     memory.archive_episode(id).await.expect("archive succeeds");
 
-    cache.refuse(WriteOp::StoreEpisode);
+    cache.refuse(StubOp::Episode);
     let error = memory
         .restore_episode(id)
         .await
@@ -115,7 +115,7 @@ async fn a_retried_edit_repairs_the_refusing_tier() {
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
     let id = seed(&memory).await;
 
-    cache.refuse(WriteOp::StoreEpisode);
+    cache.refuse(StubOp::Episode);
     let error = memory
         .update_episode(id, Some("repaired description".to_string()), None)
         .await
@@ -141,21 +141,21 @@ async fn a_retried_edit_repairs_the_refusing_tier() {
     );
 }
 
+async fn query(memory: &SelfLearningMemory) -> Vec<Arc<crate::Episode>> {
+    memory
+        .retrieve_relevant_context(
+            "release check".to_string(),
+            crate::types::TaskContext::default(),
+            5,
+        )
+        .await
+}
+
 #[tokio::test]
 async fn a_warm_result_is_invalidated_by_edits_archival_and_deletion() {
     let backend = Arc::new(RecordingBackend::new());
     let memory = memory_with(Arc::clone(&backend), Arc::clone(&backend));
     let id = seed(&memory).await;
-
-    async fn query(memory: &SelfLearningMemory) -> Vec<Arc<crate::Episode>> {
-        memory
-            .retrieve_relevant_context(
-                "release check".to_string(),
-                crate::types::TaskContext::default(),
-                5,
-            )
-            .await
-    }
 
     let before = query(&memory).await;
     assert!(before.iter().any(|episode| episode.episode_id == id));

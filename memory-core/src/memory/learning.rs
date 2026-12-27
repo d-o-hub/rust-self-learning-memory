@@ -40,30 +40,9 @@ impl SelfLearningMemory {
         );
 
         let mut failures: Vec<String> = Vec::new();
-        let mut published_patterns = Vec::new();
-        let mut pattern_ids = Vec::new();
-
-        for pattern in extracted_patterns {
-            let pattern_id = pattern.id();
-            let tier_failures = self.store_pattern_everywhere(&pattern).await;
-            if tier_failures.is_empty() {
-                pattern_ids.push(pattern_id);
-                published_patterns.push((pattern_id, pattern));
-            } else {
-                failures.push(format!(
-                    "pattern {pattern_id}: {}",
-                    describe_tier_failures(&tier_failures)
-                ));
-            }
-        }
-
-        // Publish the patterns that persisted, merging into the live map.
-        if !published_patterns.is_empty() {
-            let mut patterns = self.patterns_fallback.write().await;
-            for (pattern_id, pattern) in published_patterns {
-                patterns.insert(pattern_id, pattern);
-            }
-        }
+        let pattern_ids = self
+            .persist_patterns(extracted_patterns, &mut failures)
+            .await;
 
         episode.patterns = pattern_ids;
 
@@ -127,6 +106,38 @@ impl SelfLearningMemory {
         })
     }
 
+    /// Persist `patterns` and publish those every tier accepted, returning
+    /// their ids and describing each refused one in `failures`.
+    ///
+    /// Records are staged outside any guard: no fallback-map lock is held
+    /// across a storage await (issue #1439).
+    async fn persist_patterns(
+        &self,
+        patterns: Vec<Pattern>,
+        failures: &mut Vec<String>,
+    ) -> Vec<crate::episode::PatternId> {
+        let mut published = Vec::new();
+        for pattern in patterns {
+            let pattern_id = pattern.id();
+            let tier_failures = self.store_pattern_everywhere(&pattern).await;
+            if tier_failures.is_empty() {
+                published.push((pattern_id, pattern));
+            } else {
+                failures.push(format!(
+                    "pattern {pattern_id}: {}",
+                    describe_tier_failures(&tier_failures)
+                ));
+            }
+        }
+
+        let ids = published.iter().map(|(id, _)| *id).collect();
+        // Merge into the live map.
+        if !published.is_empty() {
+            self.patterns_fallback.write().await.extend(published);
+        }
+        ids
+    }
+
     /// Store one pattern in every distinct tier, returning the tiers that failed.
     async fn store_pattern_everywhere(&self, pattern: &Pattern) -> Vec<(&'static str, String)> {
         let mut failures = Vec::new();
@@ -187,32 +198,10 @@ impl SelfLearningMemory {
         };
         let mut episode = (*episode_arc).clone(); // Deref Arc<Episode> to Episode, then clone
 
-        // Stage outside any guard: no fallback-map lock is held across a
-        // storage await (issue #1439).
         let mut failures: Vec<String> = Vec::new();
-        let mut published_patterns = Vec::new();
-        let mut pattern_ids = Vec::new();
-
-        for pattern in extracted_patterns {
-            let pattern_id = pattern.id();
-            let tier_failures = self.store_pattern_everywhere(&pattern).await;
-            if tier_failures.is_empty() {
-                pattern_ids.push(pattern_id);
-                published_patterns.push((pattern_id, pattern));
-            } else {
-                failures.push(format!(
-                    "pattern {pattern_id}: {}",
-                    describe_tier_failures(&tier_failures)
-                ));
-            }
-        }
-
-        if !published_patterns.is_empty() {
-            let mut patterns = self.patterns_fallback.write().await;
-            for (pattern_id, pattern) in published_patterns {
-                patterns.insert(pattern_id, pattern);
-            }
-        }
+        let pattern_ids = self
+            .persist_patterns(extracted_patterns, &mut failures)
+            .await;
 
         episode.patterns = pattern_ids;
 

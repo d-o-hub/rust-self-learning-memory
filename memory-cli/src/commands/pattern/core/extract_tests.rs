@@ -620,3 +620,50 @@ async fn extract_single_dry_run_incomplete_episode_returns_error() {
         "got: {err}"
     );
 }
+
+#[test]
+fn an_all_run_counts_episodes_whose_persistence_was_incomplete() {
+    use super::extract::{EpisodeExtractResult, ExtractSummary, incomplete_results};
+
+    let summary = ExtractSummary {
+        episodes_processed: 3,
+        total_patterns_extracted: 4,
+        results: vec![
+            EpisodeExtractResult {
+                episode_id: Uuid::new_v4().to_string(),
+                patterns_extracted: 4,
+                status: "ok".to_string(),
+            },
+            EpisodeExtractResult {
+                episode_id: Uuid::new_v4().to_string(),
+                patterns_extracted: 0,
+                status: "error: incomplete pattern extraction for episode 7: pattern 9: durable tier: refused"
+                    .to_string(),
+            },
+            EpisodeExtractResult {
+                episode_id: Uuid::new_v4().to_string(),
+                patterns_extracted: 0,
+                status: "dry-run: would replace 0 linked pattern(s)".to_string(),
+            },
+        ],
+    };
+
+    assert_eq!(incomplete_results(&summary), 1);
+}
+
+#[test]
+fn an_all_run_without_failures_counts_no_incomplete_episode() {
+    use super::extract::{EpisodeExtractResult, ExtractSummary, incomplete_results};
+
+    let summary = ExtractSummary {
+        episodes_processed: 1,
+        total_patterns_extracted: 2,
+        results: vec![EpisodeExtractResult {
+            episode_id: Uuid::new_v4().to_string(),
+            patterns_extracted: 2,
+            status: "ok".to_string(),
+        }],
+    };
+
+    assert_eq!(incomplete_results(&summary), 0);
+}

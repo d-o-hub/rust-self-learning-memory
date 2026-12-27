@@ -162,7 +162,27 @@ async fn extract_all_without_patterns(
         results,
     };
 
-    print_summary(&summary, format)
+    print_summary(&summary, format)?;
+
+    let incomplete = incomplete_results(&summary);
+    if incomplete > 0 {
+        anyhow::bail!(
+            "{} of {} episode(s) were not fully persisted; the reported tiers still hold the old data",
+            incomplete,
+            summary.episodes_processed
+        );
+    }
+
+    Ok(())
+}
+
+/// Episodes whose re-extraction did not reach every storage tier (issue #1438).
+pub(crate) fn incomplete_results(summary: &ExtractSummary) -> usize {
+    summary
+        .results
+        .iter()
+        .filter(|result| result.status.starts_with("error:"))
+        .count()
 }
 
 /// Validate the target exactly as the real path does, then report what the

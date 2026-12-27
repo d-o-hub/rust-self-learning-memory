@@ -4,7 +4,7 @@
 //! guard across a storage await" requirement of issue #1439.
 
 use super::SelfLearningMemory;
-use super::write_stub::{RecordingBackend, WriteOp, completed_episode};
+use super::write_stub::{RecordingBackend, StubOp, completed_episode};
 use crate::Error;
 use crate::patterns::{Pattern, PatternEffectiveness};
 use crate::types::MemoryConfig;
@@ -81,7 +81,7 @@ async fn a_pattern_store_failure_is_reported_with_the_affected_id() {
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
     let id = seed(&memory).await;
 
-    cache.refuse(WriteOp::StorePattern);
+    cache.refuse(StubOp::Pattern);
     let pattern_id = uuid::Uuid::new_v4();
 
     let error = memory
@@ -117,7 +117,7 @@ async fn an_episode_link_failure_publishes_no_dangling_links() {
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
     let id = seed(&memory).await;
 
-    cache.refuse(WriteOp::StoreEpisode);
+    cache.refuse(StubOp::Episode);
     let error = memory
         .store_patterns(id, vec![context_pattern(uuid::Uuid::new_v4())])
         .await
@@ -151,7 +151,7 @@ async fn a_failure_in_the_cache_tier_alone_is_reported() {
     let memory = memory_with(Arc::clone(&durable), Arc::clone(&cache));
     let id = seed_decisions(&memory).await;
 
-    cache.refuse(WriteOp::StoreHeuristic);
+    cache.refuse(StubOp::Heuristic);
     let error = memory
         .re_extract_patterns(id)
         .await

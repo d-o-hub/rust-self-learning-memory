@@ -91,7 +91,7 @@ mod tags;
 mod tests;
 #[cfg(test)]
 #[path = "write_stub.rs"]
-mod write_stub;
+pub(super) mod write_stub;
 pub use init::default_db_path;
 pub mod types;
 pub mod validation;

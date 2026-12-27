@@ -225,7 +225,9 @@ impl SelfLearningMemory {
     ///
     /// The pattern-link path uses this ordering because a published copy whose
     /// links did not persist would be a dangling reference after reopen
-    /// (issue #1438).
+    /// (issue #1438). A distinct durable tier is written like the completion
+    /// write itself (issue #967): accepted by the background queue when that is
+    /// enabled, so a remote failure surfaces from `flush_durable_writes`.
     pub(super) async fn persist_episode_consistent(
         &self,
         episode: &crate::Episode,
@@ -233,7 +235,14 @@ impl SelfLearningMemory {
     ) -> Result<()> {
         let mut failures = Vec::new();
         for (role, tier) in self.distinct_storage_tiers() {
-            if let Err(e) = tier.store_episode(episode).await {
+            // An aliased handle (`storage`) is also the local tier, so it is
+            // always written synchronously.
+            let result = if role == "durable" {
+                self.store_episode_durable(episode).await
+            } else {
+                tier.store_episode(episode).await
+            };
+            if let Err(e) = result {
                 warn!(
                     backend = role,
                     episode_id = %episode.episode_id,

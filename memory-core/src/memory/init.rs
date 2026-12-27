@@ -133,6 +133,8 @@ pub fn with_config(config: MemoryConfig) -> super::SelfLearningMemory {
 
     // Initialize query cache with default settings
     let query_cache = Arc::new(crate::retrieval::QueryCache::new());
+    let backfill_flights = Arc::new(super::retrieval::backfill::BackfillFlights::default());
+    let pending_repairs = Arc::new(RwLock::new(std::collections::HashSet::new()));
 
     // Phase 3 (DBSCAN) - Initialize anomaly detector
     let dbscan_detector = crate::patterns::DBSCANAnomalyDetector::new();
@@ -175,6 +177,8 @@ pub fn with_config(config: MemoryConfig) -> super::SelfLearningMemory {
         semantic_config,
         active_embedding: Arc::new(RwLock::new(None)),
         query_cache,
+        backfill_flights,
+        pending_repairs,
         dbscan_detector,
         audit_logger: AuditLogger::new(config.audit_config.clone()),
         playbook_generator: super::playbook::PlaybookGenerator::new(),
@@ -287,6 +291,8 @@ pub fn with_storage(
 
     // Initialize query cache with default settings
     let query_cache = Arc::new(crate::retrieval::QueryCache::new());
+    let backfill_flights = Arc::new(super::retrieval::backfill::BackfillFlights::default());
+    let pending_repairs = Arc::new(RwLock::new(std::collections::HashSet::new()));
 
     // Phase 3 (DBSCAN) - Initialize anomaly detector
     let dbscan_detector = crate::patterns::DBSCANAnomalyDetector::new();
@@ -332,6 +338,8 @@ pub fn with_storage(
         semantic_config,
         active_embedding: Arc::new(RwLock::new(None)),
         query_cache,
+        backfill_flights,
+        pending_repairs,
         dbscan_detector,
         audit_logger,
         playbook_generator: super::playbook::PlaybookGenerator::new(),

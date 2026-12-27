@@ -140,6 +140,10 @@ pub struct SelfLearningMemory {
     // v0.1.12: Query Caching
     /// Query cache for retrieval performance (LRU + TTL)
     pub(super) query_cache: Arc<crate::retrieval::QueryCache>,
+    /// Single-flight gate for concurrent cold-corpus backfills (issue #1448)
+    pub(super) backfill_flights: Arc<super::retrieval::backfill::BackfillFlights>,
+    /// Episodes whose last write did not reach every tier (issue #1422)
+    pub(super) pending_repairs: Arc<RwLock<std::collections::HashSet<Uuid>>>,
 
     // Phase 3 (DBSCAN) - Anomaly Detection
     /// DBSCAN anomaly detector for identifying unusual episodes

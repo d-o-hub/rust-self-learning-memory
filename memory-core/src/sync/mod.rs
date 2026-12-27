@@ -7,6 +7,7 @@
 //! - Conflict resolution with Turso as source of truth
 //! - Periodic synchronization of cache from durable storage
 //! - Resilience to partial failures
+//! - Ordered replay of confirmed source deletions as durable tombstones
 //!
 //! ## Example
 //!
@@ -24,11 +25,12 @@ pub use self::conflict::{
 };
 pub use self::synchronizer::StorageSynchronizer;
 pub use self::two_phase_commit::TwoPhaseCommit;
-pub use self::types::{SyncConfig, SyncState, SyncStats};
+pub use self::types::{EpisodeSyncChange, SyncConfig, SyncState, SyncStats};
 
 mod checkpoint;
 mod conflict;
 mod periodic;
+mod replay;
 mod synchronizer;
 mod two_phase_commit;
 mod types;

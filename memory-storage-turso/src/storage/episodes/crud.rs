@@ -192,9 +192,10 @@ impl TursoStorage {
         .await
     }
 
-    /// Delete an episode by ID, with its revision, dependents and embeddings.
+    /// Delete an episode by ID and record a durable sync tombstone.
     ///
-    /// One transaction (issue #1382); a rollback keeps them together for a retry.
+    /// The episode, dependents, embeddings, live-revision removal and tombstone
+    /// commit in one transaction (issue #1382); rollback keeps them together.
     pub async fn delete_episode(&self, id: Uuid) -> Result<()> {
         debug!("Deleting episode: {}", id);
         self.with_connection_with_id(async |conn, conn_id| {
@@ -210,17 +211,25 @@ impl TursoStorage {
                 Error::Storage(format!("Failed to begin delete transaction: {}", e))
             })?;
 
-            if let Err(e) = stmt.execute(libsql::params![id.to_string()]).await {
-                rollback(conn).await;
-                return Err(Error::Storage(format!("Failed to delete episode: {}", e)));
-            }
+            let deleted = match stmt.execute(libsql::params![id.to_string()]).await {
+                Ok(deleted) => deleted,
+                Err(e) => {
+                    rollback(conn).await;
+                    return Err(Error::Storage(format!("Failed to delete episode: {}", e)));
+                }
+            };
 
-            if let Err(e) =
-                crate::storage::episodes::revision::forget_episode_revision(conn, &id.to_string())
-                    .await
-            {
-                rollback(conn).await;
-                return Err(e);
+            if deleted > 0 {
+                if let Err(e) = crate::storage::episodes::revision::record_episode_deletion(
+                    conn,
+                    &id.to_string(),
+                    chrono::Utc::now().timestamp_millis(),
+                )
+                .await
+                {
+                    rollback(conn).await;
+                    return Err(e);
+                }
             }
 
             // Relationship, pattern-link, summary and tag rows: the cascades the

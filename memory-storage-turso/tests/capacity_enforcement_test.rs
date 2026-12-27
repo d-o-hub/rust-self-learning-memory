@@ -484,8 +484,8 @@ async fn test_capacity_eviction_atomic_cleanup_purges_embeddings()
         "no pending eviction intents may remain"
     );
 
-    // The modification watermark (#1067) must not keep a revision row for an
-    // evicted episode.
+    // The live-row query excludes the eviction, while the sync change stream
+    // retains its independent deletion tombstone (issue #1444).
     let modified = storage
         .query_episodes_modified_since(chrono::DateTime::<chrono::Utc>::MIN_UTC, None, None)
         .await?;
@@ -493,7 +493,18 @@ async fn test_capacity_eviction_atomic_cleanup_purges_embeddings()
         !modified
             .iter()
             .any(|(episode, _)| episode.episode_id == ids[0]),
-        "an evicted episode must not keep a revision row"
+        "an evicted episode must not appear as a live modification"
+    );
+    let changes = storage
+        .query_episode_changes_since(chrono::DateTime::<chrono::Utc>::MIN_UTC, None, None)
+        .await?;
+    assert!(
+        changes.iter().any(|change| matches!(
+            change,
+            do_memory_core::sync::EpisodeSyncChange::Delete { episode_id, .. }
+                if *episode_id == ids[0]
+        )),
+        "an evicted episode must emit a confirmed deletion for sync"
     );
     Ok(())
 }

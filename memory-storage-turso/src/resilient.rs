@@ -215,6 +215,18 @@ impl StorageBackend for ResilientStorage {
         .await
     }
 
+    async fn query_episode_changes_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<do_memory_core::sync::EpisodeSyncChange>> {
+        self.circuit_call(move |s| async move {
+            s.query_episode_changes_since(since, cursor, limit).await
+        })
+        .await
+    }
+
     async fn load_sync_watermark(
         &self,
         destination: &SyncDestination,

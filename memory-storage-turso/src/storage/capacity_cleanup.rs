@@ -187,16 +187,29 @@ async fn cleanup_body(
             error: format!("Failed to delete evicted episodes: {e}"),
         })?;
 
-    // Keep the modification watermark (#1067) in step with eviction: a revision
-    // row for a deleted episode is invisible to the sync JOIN but would leak one
-    // row per evicted episode.
+    for episode_id in episode_ids {
+        let params = vec![
+            episode_id.clone().into(),
+            chrono::Utc::now().timestamp_millis().into(),
+        ];
+        conn.execute_sql(
+            crate::storage::episodes::revision::RECORD_EPISODE_TOMBSTONE_SQL,
+            params,
+        )
+        .await
+        .map_err(|e| CleanupFailure {
+            stage: CleanupStage::Episodes,
+            error: format!("Failed to record evicted episode tombstone: {e}"),
+        })?;
+    }
+
     let sql = format!("DELETE FROM episode_revisions WHERE episode_id IN ({placeholders})");
     let params: Vec<libsql::Value> = episode_ids.iter().map(|id| id.clone().into()).collect();
     conn.execute_sql(&sql, params)
         .await
         .map_err(|e| CleanupFailure {
             stage: CleanupStage::Episodes,
-            error: format!("Failed to delete evicted episode revisions: {e}"),
+            error: format!("Failed to remove evicted live revisions: {e}"),
         })?;
 
     Ok(())
@@ -300,6 +313,8 @@ mod tests {
                 "DELETE FROM embeddings WHERE item_id IN (?,?)".to_string(),
                 "DELETE FROM embeddings_384 WHERE item_id IN (?,?)".to_string(),
                 "DELETE FROM episodes WHERE episode_id IN (?,?)".to_string(),
+                crate::storage::episodes::revision::RECORD_EPISODE_TOMBSTONE_SQL.to_string(),
+                crate::storage::episodes::revision::RECORD_EPISODE_TOMBSTONE_SQL.to_string(),
                 "DELETE FROM episode_revisions WHERE episode_id IN (?,?)".to_string(),
                 "COMMIT".to_string(),
             ],

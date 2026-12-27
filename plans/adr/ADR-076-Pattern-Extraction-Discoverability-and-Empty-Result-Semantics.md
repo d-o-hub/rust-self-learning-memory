@@ -72,6 +72,13 @@ JSON/YAML modes remain machine-stable (empty arrays) unless a structured `diagno
 - If only local redb is configured, fail with an explicit message: sync is for dual-backend reconciliation, not pattern extraction; use complete + pattern list.
 - Never advertise sync as “trigger extraction.”
 
+Follow-up (issue #1444): sync reconciles confirmed deletions as well as upserts. Turso writes
+a durable `episode_tombstones` row and removes the live revision; recreation keeps the
+tombstone and advances the live revision on a shared sequence. Incremental and full runs
+replay the ordered change stream before advancing each destination checkpoint. Dry-run
+previews the same deletions without writes, and absence from a partial scan never authorizes
+deletion.
+
 ### 5. Optional re-extract (P2)
 
 A future `pattern extract [--episode-id <uuid>]` may re-run extractors for completed episodes and store results. This is additive; it must use the same extractors as complete and respect durability rules from ADR-075 for any episode rewrites.

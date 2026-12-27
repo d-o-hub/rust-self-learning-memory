@@ -51,6 +51,8 @@ pub struct SyncResult {
     /// `modification_keyset` (paged) or `legacy_window` (degraded fallback).
     pub paging: String,
     pub episodes_synced: usize,
+    /// Confirmed deletions replayed, or previewed during a dry run.
+    pub episodes_deleted: usize,
     pub patterns_synced: usize,
     pub heuristics_synced: usize,
     pub summaries_synced: usize,
@@ -82,6 +84,7 @@ impl SyncResult {
             durable_watermark: false,
             paging: "none".to_string(),
             episodes_synced: 0,
+            episodes_deleted: 0,
             patterns_synced: 0,
             heuristics_synced: 0,
             summaries_synced: 0,
@@ -162,6 +165,7 @@ impl Output for SyncResult {
         }
 
         writeln!(writer, "Episodes synced: {}", self.episodes_synced)?;
+        writeln!(writer, "Episodes deleted: {}", self.episodes_deleted)?;
         writeln!(writer, "Patterns synced: {}", self.patterns_synced)?;
         writeln!(writer, "Heuristics synced: {}", self.heuristics_synced)?;
         writeln!(writer, "Summaries synced: {}", self.summaries_synced)?;
@@ -208,10 +212,11 @@ impl SyncReport {
             );
         } else if self.status == SyncStatus::DryRun {
             message = Some(format!(
-                "Dry run: nothing was written. A live run would read {} from `{}`.",
+                "Dry run: nothing was written. Previewed {} deletion(s). A live run would read {} from `{}`.",
+                self.episodes_deleted,
                 match self.mode {
-                    SyncMode::Full => "every episode".to_string(),
-                    SyncMode::Incremental => "episodes from the durable watermark".to_string(),
+                    SyncMode::Full => "every episode change".to_string(),
+                    SyncMode::Incremental => "changes from the durable watermark".to_string(),
                 },
                 self.resume_from.label()
             ));
@@ -242,6 +247,7 @@ impl SyncReport {
             durable_watermark: self.durable_watermark,
             paging: paging.to_string(),
             episodes_synced: self.episodes_synced,
+            episodes_deleted: self.episodes_deleted,
             patterns_synced: self.patterns_synced,
             heuristics_synced: self.heuristics_synced,
             summaries_synced: self.summaries_synced,

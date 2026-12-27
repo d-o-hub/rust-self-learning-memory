@@ -1,5 +1,6 @@
 //! Episode and pattern retrieval
 
+pub mod backfill;
 pub mod context;
 mod context_branches;
 pub mod execution;

@@ -8,7 +8,6 @@
 // expect used with preceding invariant check - pattern is intentional
 #![allow(clippy::expect_used)]
 
-use crate::MAX_QUERY_LIMIT;
 use crate::episode::Episode;
 use crate::spatiotemporal::RetrievalQuery;
 use crate::types::TaskContext;
@@ -32,8 +31,6 @@ impl SelfLearningMemory {
         context: TaskContext,
         limit: usize,
     ) -> (Vec<Arc<Episode>>, RetrievalExecution) {
-        use chrono::{TimeZone, Utc};
-
         // v0.1.12: Check query cache first
         // ADR-074 / S1.2: full identity = TaskContext + mode + provider + ranking + generation
         // The provider identity follows the runtime-activated provider (issue #1072),
@@ -85,64 +82,37 @@ impl SelfLearningMemory {
 
         debug!("Query cache MISS - performing retrieval");
 
-        // Ensure we have some episodes in memory; if not, try to backfill from storage
-        let mut need_backfill = false;
-        {
+        // Ensure we have some episodes in memory; if not, backfill from storage.
+        // Concurrent cold requests share one backfill per backend identity
+        // (issue #1448).
+        let completed_count = {
             let episodes = self.episodes_fallback.read().await;
-            let completed_count = episodes.values().filter(|e| e.is_complete()).count();
-            if completed_count < limit {
-                need_backfill = true;
-                debug!(
-                    completed_count,
-                    limit, "Insufficient in-memory episodes, attempting backfill from storage"
-                );
-            }
+            episodes.values().filter(|e| e.is_complete()).count()
+        };
+        if completed_count < limit {
+            debug!(
+                completed_count,
+                limit, "Insufficient in-memory episodes, attempting backfill from storage"
+            );
+            self.backfill_from_storage().await;
         }
 
-        if need_backfill {
-            // Oldest timestamp to fetch from
-            let since = Utc
-                .timestamp_millis_opt(0)
-                .single()
-                .unwrap_or_else(Utc::now);
-
-            // Prefer cache first with higher limit for backfill
-            if let Some(cache) = &self.cache_storage {
-                if let Ok(fetched) = cache
-                    .query_episodes_since(since, Some(MAX_QUERY_LIMIT))
-                    .await
-                {
-                    self.merge_backfilled_episodes(fetched, crate::sync::EpisodeOrigin::Cache)
-                        .await;
-                }
-            }
-
-            // Then durable storage with higher limit for backfill
-            if let Some(turso) = &self.turso_storage {
-                if let Ok(fetched) = turso
-                    .query_episodes_since(since, Some(MAX_QUERY_LIMIT))
-                    .await
-                {
-                    self.merge_backfilled_episodes(fetched, crate::sync::EpisodeOrigin::Durable)
-                        .await;
-                }
-            }
-        }
-
-        let episodes = self.episodes_fallback.read().await;
-
-        debug!(
-            total_episodes = episodes.len(),
-            limit = limit,
-            "Retrieving relevant context with Phase 3 hierarchical retrieval"
-        );
-
-        // Collect completed episodes - store as Arc to enable cheap cloning during filtering
-        let completed_episodes: Vec<Arc<Episode>> = episodes
-            .values()
-            .filter(|e| e.is_complete())
-            .cloned()
-            .collect();
+        // Collect completed episodes - store as Arc to enable cheap cloning
+        // during filtering. The guard is scoped to the snapshot so no writer
+        // waits behind a provider call (issue #1423).
+        let completed_episodes: Vec<Arc<Episode>> = {
+            let episodes = self.episodes_fallback.read().await;
+            debug!(
+                total_episodes = episodes.len(),
+                limit = limit,
+                "Retrieving relevant context with Phase 3 hierarchical retrieval"
+            );
+            episodes
+                .values()
+                .filter(|e| e.is_complete())
+                .cloned()
+                .collect()
+        };
 
         if completed_episodes.is_empty() {
             info!("No completed episodes found for retrieval");
@@ -348,6 +318,14 @@ impl SelfLearningMemory {
         let scored_episodes = scored_episodes
             .expect("scored_episodes is Some: None case handled by early return above");
 
+        // One id -> episode lookup for every remapping below, instead of a
+        // linear scan of the snapshot per scored candidate (issue #1447).
+        let episode_lookup: std::collections::HashMap<uuid::Uuid, Arc<Episode>> =
+            completed_episodes
+                .iter()
+                .map(|episode| (episode.episode_id, Arc::clone(episode)))
+                .collect();
+
         // Phase 3: Apply MMR diversity maximization (if enabled)
         if let Some(ref maximizer) = self.diversity_maximizer {
             // Convert scored episodes to diversity format with embeddings
@@ -355,17 +333,14 @@ impl SelfLearningMemory {
                 scored_episodes
                     .iter()
                     .filter_map(|scored| {
-                        completed_episodes
-                            .iter()
-                            .find(|e| e.episode_id == scored.episode_id)
-                            .map(|episode| {
-                                let embedding = generate_simple_embedding(episode);
-                                crate::spatiotemporal::diversity::ScoredEpisode::new(
-                                    episode.episode_id.to_string(),
-                                    scored.relevance_score,
-                                    embedding,
-                                )
-                            })
+                        episode_lookup.get(&scored.episode_id).map(|episode| {
+                            let embedding = generate_simple_embedding(episode);
+                            crate::spatiotemporal::diversity::ScoredEpisode::new(
+                                episode.episode_id.to_string(),
+                                scored.relevance_score,
+                                embedding,
+                            )
+                        })
                     })
                     .collect();
 
@@ -386,10 +361,7 @@ impl SelfLearningMemory {
                 .iter()
                 .filter_map(|scored| {
                     let episode_id = uuid::Uuid::parse_str(scored.episode_id()).ok()?;
-                    completed_episodes
-                        .iter()
-                        .find(|e| e.episode_id == episode_id)
-                        .cloned()
+                    episode_lookup.get(&episode_id).cloned()
                 })
                 .collect();
 
@@ -421,12 +393,7 @@ impl SelfLearningMemory {
         let result_arc_episodes: Vec<Arc<Episode>> = scored_episodes
             .iter()
             .take(limit)
-            .filter_map(|scored| {
-                completed_episodes
-                    .iter()
-                    .find(|e| e.episode_id == scored.episode_id)
-                    .cloned()
-            })
+            .filter_map(|scored| episode_lookup.get(&scored.episode_id).cloned())
             .collect();
 
         info!(
@@ -455,7 +422,7 @@ impl SelfLearningMemory {
     }
 
     /// Merge fetched episodes into the in-memory fallback map using revision-aware conflict resolution.
-    async fn merge_backfilled_episodes(
+    pub(super) async fn merge_backfilled_episodes(
         &self,
         fetched: Vec<Episode>,
         origin: crate::sync::EpisodeOrigin,

@@ -35,6 +35,28 @@ pub(crate) fn revision_keyset_query(
     )
 }
 
+/// Run a keyset query on a pooled connection and pass its rows to `f`.
+pub(crate) async fn with_revision_rows<T, F>(
+    storage: &crate::TursoStorage,
+    sql: &str,
+    params: Vec<libsql::Value>,
+    query_label: &str,
+    f: F,
+) -> Result<T>
+where
+    F: AsyncFnOnce(&libsql::Connection, libsql::Rows) -> Result<T>,
+{
+    storage
+        .with_connection(async |conn| {
+            let rows = conn
+                .query(sql, libsql::params_from_iter(params))
+                .await
+                .map_err(|e| Error::Storage(format!("Failed to query {query_label}: {e}")))?;
+            f(conn, rows).await
+        })
+        .await
+}
+
 pub(crate) fn apply_revision_keyset(
     mut sql: String,
     since_ms: i64,

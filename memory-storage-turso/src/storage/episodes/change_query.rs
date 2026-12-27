@@ -6,7 +6,7 @@ use do_memory_core::{Error, Result, apply_query_limit};
 use tracing::{debug, info};
 use uuid::Uuid;
 
-use super::revision::{EPISODE_REVISION_SELECT, revision_keyset_query};
+use super::revision::{EPISODE_REVISION_SELECT, revision_keyset_query, with_revision_rows};
 use crate::TursoStorage;
 
 impl TursoStorage {
@@ -50,68 +50,70 @@ impl TursoStorage {
             since, effective_limit, cursor
         );
 
-        self.with_connection(async |conn| {
-            let mut rows = conn
-                .query(&sql, libsql::params_from_iter(params_vec))
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to query episode changes: {}", e)))?;
-            let mut page = Vec::new();
-            let mut episodes = Vec::new();
-            let mut upsert_indices = Vec::new();
-            let mut row_index = 0usize;
+        with_revision_rows(
+            self,
+            &sql,
+            params_vec,
+            "episode changes",
+            async |conn, mut rows| {
+                let mut page = Vec::new();
+                let mut episodes = Vec::new();
+                let mut upsert_indices = Vec::new();
+                let mut row_index = 0usize;
 
-            while let Some(row) = rows
-                .next()
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to fetch episode change: {}", e)))?
-            {
-                let modified_at_ms: i64 = row.get(19).map_err(|e| {
-                    Error::Storage(format!("Failed to read change watermark: {}", e))
-                })?;
-                let modified_at = DateTime::from_timestamp_millis(modified_at_ms);
-                let live_episode_id: Option<String> = row.get(0).map_err(|e| {
-                    Error::Storage(format!("Failed to read live episode id: {}", e))
-                })?;
+                while let Some(row) = rows
+                    .next()
+                    .await
+                    .map_err(|e| Error::Storage(format!("Failed to fetch episode change: {}", e)))?
+                {
+                    let modified_at_ms: i64 = row.get(19).map_err(|e| {
+                        Error::Storage(format!("Failed to read change watermark: {}", e))
+                    })?;
+                    let modified_at = DateTime::from_timestamp_millis(modified_at_ms);
+                    let live_episode_id: Option<String> = row.get(0).map_err(|e| {
+                        Error::Storage(format!("Failed to read live episode id: {}", e))
+                    })?;
 
-                if live_episode_id.is_none() {
-                    let raw_id: String = row.get(20).map_err(|e| {
-                        Error::Storage(format!("Failed to read tombstone episode id: {}", e))
+                    if live_episode_id.is_none() {
+                        let raw_id: String = row.get(20).map_err(|e| {
+                            Error::Storage(format!("Failed to read tombstone episode id: {}", e))
+                        })?;
+                        let episode_id = Uuid::parse_str(&raw_id).map_err(|e| {
+                            Error::Storage(format!("Invalid tombstone episode id {raw_id}: {e}"))
+                        })?;
+                        page.push(EpisodeSyncChange::Delete {
+                            episode_id,
+                            deleted_at: modified_at.ok_or_else(|| {
+                                Error::Storage(format!("Invalid change watermark {modified_at_ms}"))
+                            })?,
+                        });
+                        row_index += 1;
+                        continue;
+                    }
+
+                    let episode = self.row_to_episode(&row).await.map_err(|e| {
+                        Error::Storage(format!("Failed to decode change row {row_index}: {e}"))
                     })?;
-                    let episode_id = Uuid::parse_str(&raw_id).map_err(|e| {
-                        Error::Storage(format!("Invalid tombstone episode id {raw_id}: {e}"))
-                    })?;
-                    page.push(EpisodeSyncChange::Delete {
-                        episode_id,
-                        deleted_at: modified_at.ok_or_else(|| {
-                            Error::Storage(format!("Invalid change watermark {modified_at_ms}"))
-                        })?,
+                    upsert_indices.push(page.len());
+                    episodes.push(episode.clone());
+                    page.push(EpisodeSyncChange::Upsert {
+                        modified_at: modified_at.unwrap_or(episode.start_time),
+                        episode: Box::new(episode),
                     });
                     row_index += 1;
-                    continue;
                 }
 
-                let episode = self.row_to_episode(&row).await.map_err(|e| {
-                    Error::Storage(format!("Failed to decode change row {row_index}: {e}"))
-                })?;
-                upsert_indices.push(page.len());
-                episodes.push(episode.clone());
-                page.push(EpisodeSyncChange::Upsert {
-                    modified_at: modified_at.unwrap_or(episode.start_time),
-                    episode: Box::new(episode),
-                });
-                row_index += 1;
-            }
-
-            crate::storage::tag_operations::hydrate_episode_tags(conn, &mut episodes).await?;
-            for (index, hydrated) in upsert_indices.into_iter().zip(episodes) {
-                if let EpisodeSyncChange::Upsert { episode, .. } = &mut page[index] {
-                    episode.tags = hydrated.tags;
+                crate::storage::tag_operations::hydrate_episode_tags(conn, &mut episodes).await?;
+                for (index, hydrated) in upsert_indices.into_iter().zip(episodes) {
+                    if let EpisodeSyncChange::Upsert { episode, .. } = &mut page[index] {
+                        episode.tags = hydrated.tags;
+                    }
                 }
-            }
 
-            info!("Found {} episode changes since {}", page.len(), since);
-            Ok(page)
-        })
+                info!("Found {} episode changes since {}", page.len(), since);
+                Ok(page)
+            },
+        )
         .await
     }
 }

@@ -3,6 +3,7 @@
 //! Query and filtering operations for episodes.
 
 use super::EpisodeQuery;
+use super::revision::EPISODE_REVISION_SELECT;
 use crate::TursoStorage;
 use do_memory_core::{Episode, Error, Result, apply_query_limit as core_apply_limit};
 use tracing::{debug, info};
@@ -172,21 +173,11 @@ impl TursoStorage {
         let effective_limit = apply_query_limit(limit);
         let since_ms = since.timestamp_millis();
 
-        let mut sql = String::from(
-            r#"
-            SELECT e.episode_id, e.task_type, e.task_description, e.context,
-                   e.start_time, e.end_time, e.steps, e.outcome, e.reward,
-                   e.reflection, e.patterns, e.heuristics,
-                   COALESCE(e.checkpoints, '[]') AS checkpoints,
-                   e.metadata, e.domain, e.language,
-                   e.archived_at,
-                   COALESCE(e.applied_patterns, '[]') AS applied_patterns,
-                   e.salient_features,
-                   r.modified_at_ms
+        let mut sql = format!(
+            "{EPISODE_REVISION_SELECT}
             FROM episode_revisions r
             JOIN episodes e ON e.episode_id = r.episode_id
-            WHERE r.modified_at_ms >= ?
-        "#,
+            WHERE r.modified_at_ms >= ?"
         );
 
         let mut params_vec: Vec<libsql::Value> = vec![since_ms.into()];

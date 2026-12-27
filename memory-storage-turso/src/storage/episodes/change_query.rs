@@ -6,6 +6,7 @@ use do_memory_core::{Error, Result, apply_query_limit};
 use tracing::{debug, info};
 use uuid::Uuid;
 
+use super::revision::EPISODE_REVISION_SELECT;
 use crate::TursoStorage;
 
 impl TursoStorage {
@@ -21,18 +22,10 @@ impl TursoStorage {
     ) -> Result<Vec<EpisodeSyncChange>> {
         let effective_limit = apply_query_limit(limit);
         let since_ms = since.timestamp_millis();
-        let mut sql = String::from(
-            r#"
-            SELECT * FROM (
-                SELECT e.episode_id, e.task_type, e.task_description, e.context,
-                       e.start_time, e.end_time, e.steps, e.outcome, e.reward,
-                       e.reflection, e.patterns, e.heuristics,
-                       COALESCE(e.checkpoints, '[]') AS checkpoints,
-                       e.metadata, e.domain, e.language,
-                       e.archived_at,
-                       COALESCE(e.applied_patterns, '[]') AS applied_patterns,
-                       e.salient_features,
-                       r.modified_at_ms, r.episode_id AS change_episode_id
+        let mut sql = format!(
+            "SELECT * FROM (
+                {EPISODE_REVISION_SELECT},
+                       r.episode_id AS change_episode_id
                 FROM episode_revisions r
                 JOIN episodes e ON e.episode_id = r.episode_id
                 UNION ALL
@@ -43,8 +36,7 @@ impl TursoStorage {
                        t.deleted_at_ms, t.episode_id AS change_episode_id
                 FROM episode_tombstones t
             ) AS episode_changes
-            WHERE modified_at_ms >= ?
-        "#,
+            WHERE modified_at_ms >= ?"
         );
         let mut params_vec: Vec<libsql::Value> = vec![since_ms.into()];
 

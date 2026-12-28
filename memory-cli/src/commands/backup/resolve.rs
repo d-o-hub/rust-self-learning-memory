@@ -17,6 +17,27 @@ use super::types::BackupFormat;
 /// Extensions an archive may use, in the order `resolve` prefers them.
 const EXTENSIONS: [&str; 4] = ["json", "jsonl", "json.gz", "jsonl.gz"];
 
+/// Whether `name` is an archive `create` staged but never published.
+///
+/// `create` writes the archive as `.<final name>.<backup id>.tmp` and renames it
+/// into place, so a staging sibling holds complete, decodable bytes while it is
+/// still unpublished. Both directory scans skip it by name, before reading or
+/// decoding anything, so it can neither be listed as a backup nor be selected
+/// by directory + ID, and it stays out of the available-ID diagnostics.
+#[must_use]
+pub(super) fn is_staging_name(name: &str) -> bool {
+    let Some(inner) = name
+        .strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let Some((stem, id)) = inner.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty() && uuid::Uuid::parse_str(id).is_ok()
+}
+
 /// Name `create` writes for an archive in a directory.
 #[must_use]
 pub fn file_name(id: &uuid::Uuid, format: BackupFormat, compressed: bool) -> String {
@@ -67,6 +88,9 @@ pub async fn resolve(path: &Path, id: &str) -> anyhow::Result<PathBuf> {
             .and_then(|name| name.to_str())
             .unwrap_or_default()
             .to_string();
+        if is_staging_name(&name) {
+            continue;
+        }
         if let Ok(archive) = decode_file(&candidate).await {
             match &archive.header {
                 Some(header) if header.backup_id.to_string() == id => return Ok(candidate),

@@ -34,6 +34,7 @@
 mod compact;
 mod operations;
 mod query;
+mod reference;
 mod types;
 
 pub use compact::{
@@ -43,5 +44,12 @@ pub use compact::{
 pub use operations::{
     checkpoint_episode, checkpoint_episode_with_note, get_compact_handoff_pack, get_handoff_pack,
     list_abstention_checkpoints, maybe_create_abstention_checkpoint, resume_from_handoff,
+};
+pub use reference::{
+    CaseMeasurement, DEFAULT_MAX_REFERENCES, DEFAULT_SUMMARY_MAX_BYTES, FindingReference,
+    FindingSource, MIN_READ_BYTES, MeasureCase, MeasurementReport, MeasurementVerdict,
+    RecordedFinding, ReferenceBudget, ReferenceKind, ReferencePolicy, ReferenceReadError,
+    ReferenceReadRequest, ReferenceSnapshot, ReferenceSummary, ResolvedFinding, SummaryInputs,
+    SummaryOmissions, SupersessionStatus, assemble_summary, measure, resolve_reference,
 };
 pub use types::{CheckpointMeta, HandoffPack};

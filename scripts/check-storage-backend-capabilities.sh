@@ -163,7 +163,7 @@ def body_kind(body: str) -> str:
         inner = inner[1:-1].strip()
     if "CapabilityUnavailable" in flat or "capability_unavailable" in flat:
         return "capability-unavailable"
-    if re.search(r"self\.\w+\(", flat):
+    if re.search(r"self\s*\.\s*\w+\s*\(", flat):
         return "delegate"
     if "Ok(Vec::new())" in flat or "Ok(vec![])" in flat:
         return "empty-vec"

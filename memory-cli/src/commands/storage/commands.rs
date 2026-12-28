@@ -77,7 +77,9 @@ pub(super) async fn collect_storage_stats(
 ///   including a timestamp tie at a page boundary — is not truncated;
 /// * `--force` is a complete scan (it can fill an empty cache with old
 ///   episodes) and the run resumes from the source's durable watermark after
-///   downtime or a failed page.
+///   downtime or a failed page;
+/// * confirmed Turso deletions replay in the same ordered stream (issue #1444),
+///   while dry-run previews them without writes or checkpoint advances.
 ///
 /// All progress and diagnostics go to stderr; stdout carries exactly one
 /// result so `--format json` stays parseable. A required write failure prints a

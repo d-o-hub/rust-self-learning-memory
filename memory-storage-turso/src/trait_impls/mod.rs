@@ -302,6 +302,15 @@ impl StorageBackend for super::TursoStorage {
         super::TursoStorage::query_episodes_modified_since(self, since, cursor, limit).await
     }
 
+    async fn query_episode_changes_since_paged(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<do_memory_core::sync::EpisodeSyncChange>> {
+        super::TursoStorage::query_episode_changes_since(self, since, cursor, limit).await
+    }
+
     async fn load_sync_watermark(
         &self,
         destination: &SyncDestination,
@@ -407,5 +416,14 @@ impl SyncWatermarkBackend for super::TursoStorage {
         limit: Option<usize>,
     ) -> Result<Vec<(do_memory_core::Episode, chrono::DateTime<chrono::Utc>)>> {
         super::TursoStorage::query_episodes_modified_since(self, since, cursor, limit).await
+    }
+
+    async fn query_episode_changes_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        cursor: Option<(chrono::DateTime<chrono::Utc>, uuid::Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<do_memory_core::sync::EpisodeSyncChange>> {
+        super::TursoStorage::query_episode_changes_since(self, since, cursor, limit).await
     }
 }

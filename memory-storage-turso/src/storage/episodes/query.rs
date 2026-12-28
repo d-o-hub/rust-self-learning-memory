@@ -3,6 +3,7 @@
 //! Query and filtering operations for episodes.
 
 use super::EpisodeQuery;
+use super::revision::{EPISODE_REVISION_SELECT, revision_keyset_query, with_revision_rows};
 use crate::TursoStorage;
 use do_memory_core::{Episode, Error, Result, apply_query_limit as core_apply_limit};
 use tracing::{debug, info};
@@ -170,86 +171,68 @@ impl TursoStorage {
         limit: Option<usize>,
     ) -> Result<Vec<(Episode, chrono::DateTime<chrono::Utc>)>> {
         let effective_limit = apply_query_limit(limit);
-        let since_ms = since.timestamp_millis();
-
-        let mut sql = String::from(
-            r#"
-            SELECT e.episode_id, e.task_type, e.task_description, e.context,
-                   e.start_time, e.end_time, e.steps, e.outcome, e.reward,
-                   e.reflection, e.patterns, e.heuristics,
-                   COALESCE(e.checkpoints, '[]') AS checkpoints,
-                   e.metadata, e.domain, e.language,
-                   e.archived_at,
-                   COALESCE(e.applied_patterns, '[]') AS applied_patterns,
-                   e.salient_features,
-                   r.modified_at_ms
+        let base_sql = format!(
+            "{EPISODE_REVISION_SELECT}
             FROM episode_revisions r
             JOIN episodes e ON e.episode_id = r.episode_id
-            WHERE r.modified_at_ms >= ?
-        "#,
+            WHERE r.modified_at_ms >= ?"
         );
-
-        let mut params_vec: Vec<libsql::Value> = vec![since_ms.into()];
-
-        if let Some((cursor_at, cursor_id)) = cursor {
-            let cursor_ms = cursor_at.timestamp_millis();
-            sql.push_str(
-                " AND (r.modified_at_ms > ? OR (r.modified_at_ms = ? AND r.episode_id > ?))",
-            );
-            params_vec.push(cursor_ms.into());
-            params_vec.push(cursor_ms.into());
-            params_vec.push(cursor_id.to_string().into());
-        }
-
-        sql.push_str(" ORDER BY r.modified_at_ms ASC, r.episode_id ASC LIMIT ?");
-        params_vec.push((effective_limit as i64).into());
+        let (sql, params_vec) = revision_keyset_query(
+            &base_sql,
+            since,
+            cursor,
+            effective_limit,
+            "r.modified_at_ms",
+            "r.episode_id",
+        );
 
         debug!(
             "Querying episodes modified since {} (limit: {}, cursor: {:?})",
             since, effective_limit, cursor
         );
 
-        self.with_connection(async |conn| {
-            let mut rows = conn
-                .query(&sql, libsql::params_from_iter(params_vec))
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to query modified episodes: {}", e)))?;
+        with_revision_rows(
+            self,
+            &sql,
+            params_vec,
+            "modified episodes",
+            async |conn, mut rows| {
+                let mut page = Vec::new();
+                while let Some(row) = rows
+                    .next()
+                    .await
+                    .map_err(|e| Error::Storage(format!("Failed to fetch episode row: {}", e)))?
+                {
+                    let episode = self.row_to_episode(&row).await?;
+                    // Applied patterns and salient features sit between
+                    // `archived_at` and the revision watermark (issue #1420).
+                    let modified_at_ms: i64 = row.get(19).map_err(|e| {
+                        Error::Storage(format!("Failed to read episode revision timestamp: {}", e))
+                    })?;
+                    let modified_at = chrono::DateTime::from_timestamp_millis(modified_at_ms)
+                        .unwrap_or(episode.start_time);
+                    page.push((episode, modified_at));
+                }
 
-            let mut page = Vec::new();
-            while let Some(row) = rows
-                .next()
-                .await
-                .map_err(|e| Error::Storage(format!("Failed to fetch episode row: {}", e)))?
-            {
-                let episode = self.row_to_episode(&row).await?;
-                // Applied patterns and salient features sit between
-                // `archived_at` and the revision watermark (issue #1420).
-                let modified_at_ms: i64 = row.get(19).map_err(|e| {
-                    Error::Storage(format!("Failed to read episode revision timestamp: {}", e))
-                })?;
-                let modified_at = chrono::DateTime::from_timestamp_millis(modified_at_ms)
-                    .unwrap_or(episode.start_time);
-                page.push((episode, modified_at));
-            }
+                // One bounded tag lookup for the page: the decode path cannot see
+                // `episode_tags`, so without this a synced or backed-up episode
+                // arrives with no tags (issue #1419).
+                let mut episodes: Vec<Episode> =
+                    page.iter().map(|(episode, _)| episode.clone()).collect();
+                crate::storage::tag_operations::hydrate_episode_tags(conn, &mut episodes).await?;
+                for ((episode, _), hydrated) in page.iter_mut().zip(episodes) {
+                    episode.tags = hydrated.tags;
+                }
 
-            // One bounded tag lookup for the page: the decode path cannot see
-            // `episode_tags`, so without this a synced or backed-up episode
-            // arrives with no tags (issue #1419).
-            let mut episodes: Vec<Episode> =
-                page.iter().map(|(episode, _)| episode.clone()).collect();
-            crate::storage::tag_operations::hydrate_episode_tags(conn, &mut episodes).await?;
-            for ((episode, _), hydrated) in page.iter_mut().zip(episodes) {
-                episode.tags = hydrated.tags;
-            }
-
-            info!(
-                "Found {} episodes modified since {} (limit: {})",
-                page.len(),
-                since,
-                effective_limit
-            );
-            Ok(page)
-        })
+                info!(
+                    "Found {} episodes modified since {} (limit: {})",
+                    page.len(),
+                    since,
+                    effective_limit
+                );
+                Ok(page)
+            },
+        )
         .await
     }
 

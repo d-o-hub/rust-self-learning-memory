@@ -217,6 +217,11 @@ do-memory-cli storage sync --force
 do-memory-cli storage sync --dry-run
 ```
 
+Incremental and full sync replay confirmed Turso deletions into the redb cache before
+advancing the destination checkpoint. Deletions are explicit durable records, never inferred
+from a row's absence, so local-only cache rows survive. Dry-run reports pending deletions in
+`episodes_deleted` without writing or advancing the watermark.
+
 #### Vacuum Storage
 ```bash
 # Preview vacuum operation

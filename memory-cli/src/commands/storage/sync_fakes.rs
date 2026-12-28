@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use do_memory_core::episode::PatternId;
 use do_memory_core::semantic::EpisodeSummary;
-use do_memory_core::sync::SyncDestination;
+use do_memory_core::sync::{EpisodeSyncChange, SyncDestination};
 use do_memory_core::{
     Episode, Error, Heuristic, Pattern, Result, StorageBackend, StorageBackendCapabilities,
     TaskContext, TaskType,
@@ -38,7 +38,9 @@ pub(super) fn unsupported<T>() -> Result<T> {
 /// the failed-page resume deterministic.
 pub(super) struct FakeBackend {
     rows: Mutex<Vec<(Episode, DateTime<Utc>)>>,
+    deletion_rows: Mutex<Vec<(Uuid, DateTime<Utc>)>>,
     episodes: Mutex<HashMap<Uuid, Episode>>,
+    deleted: Mutex<Vec<Uuid>>,
     pub(super) patterns: Mutex<HashMap<PatternId, Pattern>>,
     pub(super) heuristics: Mutex<HashMap<Uuid, Heuristic>>,
     pub(super) summaries: Mutex<HashMap<Uuid, EpisodeSummary>>,
@@ -56,7 +58,9 @@ impl FakeBackend {
     pub(super) fn new() -> Self {
         Self {
             rows: Mutex::new(Vec::new()),
+            deletion_rows: Mutex::new(Vec::new()),
             episodes: Mutex::new(HashMap::new()),
+            deleted: Mutex::new(Vec::new()),
             patterns: Mutex::new(HashMap::new()),
             heuristics: Mutex::new(HashMap::new()),
             summaries: Mutex::new(HashMap::new()),
@@ -82,13 +86,28 @@ impl FakeBackend {
     }
 
     pub(super) fn seed(&self, rows: Vec<(Episode, DateTime<Utc>)>) {
-        for (episode, _) in &rows {
+        let mut stored_rows = self.rows.lock().unwrap();
+        let mut deletions = self.deletion_rows.lock().unwrap();
+        for (episode, modified_at) in rows {
             self.episodes
                 .lock()
                 .unwrap()
                 .insert(episode.episode_id, episode.clone());
+            stored_rows.retain(|(row, _)| row.episode_id != episode.episode_id);
+            deletions.retain(|(id, _)| *id != episode.episode_id);
+            stored_rows.push((episode, modified_at));
         }
-        self.rows.lock().unwrap().extend(rows);
+    }
+
+    pub(super) fn seed_deletion(&self, episode_id: Uuid, deleted_at: DateTime<Utc>) {
+        self.episodes.lock().unwrap().remove(&episode_id);
+        self.rows
+            .lock()
+            .unwrap()
+            .retain(|(episode, _)| episode.episode_id != episode_id);
+        let mut deletions = self.deletion_rows.lock().unwrap();
+        deletions.retain(|(id, _)| *id != episode_id);
+        deletions.push((episode_id, deleted_at));
     }
 
     pub(super) fn seed_watermark(&self, watermark: DateTime<Utc>) {
@@ -132,6 +151,10 @@ impl FakeBackend {
 
     pub(super) fn writes(&self) -> Vec<Uuid> {
         self.writes.lock().unwrap().clone()
+    }
+
+    pub(super) fn deleted(&self) -> Vec<Uuid> {
+        self.deleted.lock().unwrap().clone()
     }
 
     pub(super) fn write_count(&self, id: Uuid) -> usize {
@@ -197,7 +220,13 @@ impl StorageBackend for FakeBackend {
     }
 
     async fn delete_episode(&self, id: Uuid) -> Result<()> {
+        if self.fail_ids.lock().unwrap().contains(&id) {
+            return Err(Error::Storage(format!(
+                "injected cache delete failure for {id}"
+            )));
+        }
         self.episodes.lock().unwrap().remove(&id);
+        self.deleted.lock().unwrap().push(id);
         Ok(())
     }
 
@@ -283,6 +312,44 @@ impl StorageBackend for FakeBackend {
             .cloned()
             .collect();
         page.sort_by_key(|(episode, modified_at)| (*modified_at, episode.episode_id));
+        page.truncate(limit);
+        Ok(page)
+    }
+
+    async fn query_episode_changes_since_paged(
+        &self,
+        since: DateTime<Utc>,
+        cursor: Option<(DateTime<Utc>, Uuid)>,
+        limit: Option<usize>,
+    ) -> Result<Vec<EpisodeSyncChange>> {
+        if !self.durable_watermarks {
+            return Err(Error::capability_unavailable(
+                "query_episode_changes_since_paged",
+            ));
+        }
+        self.page_queries.fetch_add(1, Ordering::SeqCst);
+        let limit = do_memory_core::apply_query_limit(limit);
+        let rows = self.rows.lock().unwrap().clone();
+        let deletions = self.deletion_rows.lock().unwrap().clone();
+        let mut page: Vec<EpisodeSyncChange> = rows
+            .into_iter()
+            .map(|(episode, modified_at)| EpisodeSyncChange::Upsert {
+                episode: Box::new(episode),
+                modified_at,
+            })
+            .chain(deletions.into_iter().map(|(episode_id, deleted_at)| {
+                EpisodeSyncChange::Delete {
+                    episode_id,
+                    deleted_at,
+                }
+            }))
+            .filter(|change| change.cursor().0 >= since)
+            .filter(|change| match cursor {
+                Some((cursor_at, cursor_id)) => change.cursor() > (cursor_at, cursor_id),
+                None => true,
+            })
+            .collect();
+        page.sort_by_key(EpisodeSyncChange::cursor);
         page.truncate(limit);
         Ok(page)
     }

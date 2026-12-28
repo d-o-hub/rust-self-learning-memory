@@ -49,7 +49,7 @@ pub const ADD_EPISODES_SALIENT_FEATURES_COLUMN: &str =
 /// The postcard-serialized `Episode` cannot gain a `modified_at` field without
 /// breaking decoding of existing rows (postcard is positional), so the
 /// modification watermark lives in this side table instead. It is keyed by
-/// episode id and rewritten by every episode write.
+/// episode id and rewritten by every live episode write.
 pub const CREATE_EPISODE_REVISIONS_TABLE: &str = r#"
 CREATE TABLE IF NOT EXISTS episode_revisions (
     episode_id TEXT PRIMARY KEY,
@@ -61,4 +61,18 @@ CREATE TABLE IF NOT EXISTS episode_revisions (
 pub const CREATE_EPISODE_REVISIONS_WATERMARK_INDEX: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_episode_revisions_watermark
 ON episode_revisions (modified_at_ms, episode_id);
+"#;
+
+/// Durable deletion records merged into the sync change stream.
+pub const CREATE_EPISODE_TOMBSTONES_TABLE: &str = r#"
+CREATE TABLE IF NOT EXISTS episode_tombstones (
+    episode_id TEXT PRIMARY KEY,
+    deleted_at_ms INTEGER NOT NULL
+);
+"#;
+
+/// Index on episode_tombstones for `(deleted_at, episode_id)` keyset pagination.
+pub const CREATE_EPISODE_TOMBSTONES_WATERMARK_INDEX: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_episode_tombstones_watermark
+ON episode_tombstones (deleted_at_ms, episode_id);
 "#;

@@ -8,12 +8,12 @@
     "memory-core/src/storage/backend/pattern_scan.rs"
   ],
   "summary": {
-    "methods_total": 59,
+    "methods_total": 60,
     "required": 14,
-    "defaulted": 45,
+    "defaulted": 46,
     "capability_gated": 27,
     "value_returning_with_typed_fallback": 3,
-    "genuinely_safe_default": 3,
+    "genuinely_safe_default": 4,
     "fail_closed": 4,
     "capability_declaration": 8
   },
@@ -306,6 +306,16 @@
       "gate_kind": null,
       "default_body": "none",
       "justification": "`Ok(None)` is the typed \"no durable progress\" answer for the requested `SyncDestination`, which makes a caller rescan from its baseline instead of skipping changes; `supports_sync_watermarks()` says whether the basis can be durable.",
+      "pending": null
+    },
+    {
+      "name": "query_episode_changes_since_paged",
+      "signature": "defaulted",
+      "classification": "genuinely-safe-default",
+      "capability": null,
+      "gate_kind": null,
+      "default_body": "delegate",
+      "justification": "Delegates to query_episodes_modified_since_paged and wraps each returned episode as an upsert; backends with durable deletion records override it, while unsupported paging continues to fail closed.",
       "pending": null
     },
     {

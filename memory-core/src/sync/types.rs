@@ -2,6 +2,42 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+use crate::Episode;
+
+/// One ordered change in a source's episode modification stream.
+#[derive(Debug, Clone)]
+pub enum EpisodeSyncChange {
+    /// Insert or replace an episode at its modification watermark.
+    Upsert {
+        episode: Box<Episode>,
+        modified_at: DateTime<Utc>,
+    },
+    /// Remove an episode at its confirmed deletion watermark.
+    Delete {
+        episode_id: Uuid,
+        deleted_at: DateTime<Utc>,
+    },
+}
+
+impl EpisodeSyncChange {
+    /// The keyset cursor for this change.
+    pub fn cursor(&self) -> (DateTime<Utc>, Uuid) {
+        match self {
+            Self::Upsert {
+                episode,
+                modified_at,
+            } => (*modified_at, episode.episode_id),
+            Self::Delete {
+                episode_id,
+                deleted_at,
+            } => (*deleted_at, *episode_id),
+        }
+    }
+}
+
 /// Synchronization state tracking
 #[derive(Debug, Clone, Default)]
 pub struct SyncState {
@@ -55,6 +91,8 @@ impl Default for SyncConfig {
 pub struct SyncStats {
     /// Number of episodes synced
     pub episodes_synced: usize,
+    /// Number of confirmed episode deletions replayed
+    pub episodes_deleted: usize,
     /// Number of patterns synced
     pub patterns_synced: usize,
     /// Number of heuristics synced

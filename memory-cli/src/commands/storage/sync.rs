@@ -1,7 +1,7 @@
-//! Turso → redb reconciliation engine for `storage sync` (issue #1330).
+//! Turso → redb reconciliation engine for `storage sync` (issues #1330, #1444).
 //!
 //! The engine pages the durable source in **modification order** through
-//! [`StorageBackend::query_episodes_modified_since_paged`], so:
+//! [`StorageBackend::query_episode_changes_since_paged`], so:
 //!
 //! * an edit made now to an episode whose `start_time` is older than any fixed
 //!   lookback still reaches the cache (the legacy
@@ -10,8 +10,10 @@
 //! * more than [`MAX_QUERY_LIMIT`] modifications arrive, including modifications
 //!   that share a timestamp across a page boundary (the cursor is the full
 //!   `(modified_at, episode_id)` key, so ties are neither skipped nor repeated);
-//! * a full (`--force`) run is a complete scan from the epoch, which can fill an
-//!   empty destination with old episodes.
+//! * a full (`--force`) run is a complete change scan from the epoch, which can
+//!   fill an empty destination with old episodes and replay durable tombstones;
+//! * confirmed deletions replay in stream order, while `--dry-run` previews them
+//!   without writing or advancing the checkpoint.
 //!
 //! Resume is the source backend's durable watermark (inclusive): it advances
 //! only after a whole page was written, so a failed page or a restart after
@@ -23,10 +25,12 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use do_memory_core::{Episode, Error, MAX_QUERY_LIMIT, StorageBackend, SyncDestination};
+use do_memory_core::{EpisodeSyncChange, Error, MAX_QUERY_LIMIT, StorageBackend, SyncDestination};
 use uuid::Uuid;
 
 use super::sync_result::{SyncMode, SyncStatus};
+
+mod write;
 
 /// Episodes read per keyset page; the storage layer's own upper bound.
 pub(super) const SYNC_PAGE_SIZE: usize = MAX_QUERY_LIMIT;
@@ -120,6 +124,7 @@ pub(super) struct SyncReport {
     /// Whether the source can persist the watermark across processes.
     pub durable_watermark: bool,
     pub episodes_synced: usize,
+    pub episodes_deleted: usize,
     pub patterns_synced: usize,
     pub heuristics_synced: usize,
     pub summaries_synced: usize,
@@ -141,6 +146,7 @@ impl SyncReport {
             watermark: None,
             durable_watermark,
             episodes_synced: 0,
+            episodes_deleted: 0,
             patterns_synced: 0,
             heuristics_synced: 0,
             summaries_synced: 0,
@@ -210,8 +216,6 @@ pub(super) async fn run_sync(
 
     if options.dry_run {
         report.status = SyncStatus::DryRun;
-        report.duration_ms = started.elapsed().as_millis() as u64;
-        return report;
     }
 
     let since = resume.since();
@@ -225,12 +229,20 @@ pub(super) async fn run_sync(
 
     loop {
         let page = match source
-            .query_episodes_modified_since_paged(since, cursor, Some(page_size))
+            .query_episode_changes_since_paged(since, cursor, Some(page_size))
             .await
         {
             Ok(page) => page,
             Err(Error::CapabilityUnavailable { .. }) => {
-                scan_legacy_window(source, destination, since, &mut report, progress).await;
+                scan_legacy_window(
+                    source,
+                    destination,
+                    since,
+                    options.dry_run,
+                    &mut report,
+                    progress,
+                )
+                .await;
                 break;
             }
             Err(e) => {
@@ -242,56 +254,29 @@ pub(super) async fn run_sync(
             }
         };
 
-        // Normalise the page to the keyset the watermark is derived from: a
-        // backend that returns rows at or before the cursor (or out of order)
-        // must not make the loop skip or repeat a modification.
         let mut page = page;
         if let Some((cursor_at, cursor_id)) = cursor {
-            page.retain(|(episode, modified_at)| {
-                (*modified_at, episode.episode_id) > (cursor_at, cursor_id)
-            });
+            page.retain(|change| change.cursor() > (cursor_at, cursor_id));
         }
-        page.sort_by_key(|(episode, modified_at)| (*modified_at, episode.episode_id));
+        page.sort_by_key(EpisodeSyncChange::cursor);
 
-        let Some(next) = page
-            .last()
-            .map(|(episode, modified_at)| (*modified_at, episode.episode_id))
-        else {
+        let Some(next) = page.last().map(EpisodeSyncChange::cursor) else {
             break;
         };
         let page_len = page.len();
-        progress(&format!(
-            "Page {}: writing {page_len} episodes",
-            report.pages_scanned + 1
-        ));
-
-        let episodes: Vec<Episode> = page.iter().map(|(episode, _)| episode.clone()).collect();
-        match write_episodes(destination, &episodes, progress).await {
-            Ok(written) => report.episodes_synced += written,
-            Err((written, failure)) => {
-                // The page is only partly written. The watermark stays at the
-                // previous boundary, so the next run re-reads this page and the
-                // idempotent cache write repairs the prefix.
-                report.episodes_synced += written;
-                report.fail(format!(
-                    "{failure}; re-run `storage sync` to resume from {}",
-                    report
-                        .watermark
-                        .map_or_else(|| "the beginning".to_string(), |w| w.to_rfc3339())
-                ));
-                report.duration_ms = started.elapsed().as_millis() as u64;
-                return report;
-            }
+        if options.dry_run {
+            let Some(next_cursor) = preview_page(&page, next, page_size, &mut report, progress)
+            else {
+                break;
+            };
+            cursor = Some(next_cursor);
+            continue;
         }
 
-        let mut linked = LinkedCounts::default();
-        for episode in &episodes {
-            mirror_linked_records(source, destination, episode, &mut linked, progress).await;
+        if !write::replay_page(source, destination, &page, &mut report, progress).await {
+            report.duration_ms = started.elapsed().as_millis() as u64;
+            return report;
         }
-        report.patterns_synced += linked.patterns;
-        report.heuristics_synced += linked.heuristics;
-        report.summaries_synced += linked.summaries;
-        report.warnings += linked.warnings;
 
         // The whole page is written: advance the watermark, then persist it so a
         // restart resumes here instead of re-basing a time window.
@@ -320,6 +305,35 @@ pub(super) async fn run_sync(
     report
 }
 
+fn preview_page(
+    page: &[EpisodeSyncChange],
+    next: (DateTime<Utc>, Uuid),
+    page_size: usize,
+    report: &mut SyncReport,
+    progress: &dyn Fn(&str),
+) -> Option<(DateTime<Utc>, Uuid)> {
+    let mut episode_count = 0;
+    let mut deletions = Vec::new();
+    for change in page {
+        match change {
+            EpisodeSyncChange::Upsert { .. } => episode_count += 1,
+            EpisodeSyncChange::Delete { episode_id, .. } => deletions.push(*episode_id),
+        }
+    }
+    progress(&format!(
+        "Page {}: previewing {} episodes and {} deletions",
+        report.pages_scanned + 1,
+        episode_count,
+        deletions.len()
+    ));
+    for episode_id in deletions {
+        progress(&format!("Would delete episode {episode_id} from the cache"));
+        report.episodes_deleted += 1;
+    }
+    report.pages_scanned += 1;
+    (page.len() >= page_size).then_some(next)
+}
+
 /// Degraded single-page path for a source without modification pagination.
 ///
 /// The window is still `query_episodes_since`'s start-time filter and capped at
@@ -329,6 +343,7 @@ async fn scan_legacy_window(
     source: &Arc<dyn StorageBackend>,
     destination: &Arc<dyn StorageBackend>,
     since: DateTime<Utc>,
+    dry_run: bool,
     report: &mut SyncReport,
     progress: &dyn Fn(&str),
 ) {
@@ -351,7 +366,12 @@ async fn scan_legacy_window(
         }
     };
 
-    match write_episodes(destination, &episodes, progress).await {
+    if dry_run {
+        report.pages_scanned = 1;
+        return;
+    }
+
+    match write::write_episodes(destination, &episodes, progress).await {
         Ok(written) => report.episodes_synced += written,
         Err((written, failure)) => {
             report.episodes_synced += written;
@@ -362,7 +382,7 @@ async fn scan_legacy_window(
 
     let mut linked = LinkedCounts::default();
     for episode in &episodes {
-        mirror_linked_records(source, destination, episode, &mut linked, progress).await;
+        write::mirror_linked_records(source, destination, episode, &mut linked, progress).await;
     }
     report.patterns_synced += linked.patterns;
     report.heuristics_synced += linked.heuristics;
@@ -371,130 +391,9 @@ async fn scan_legacy_window(
     report.pages_scanned = 1;
 }
 
-/// Write one page of episodes to the cache.
-///
-/// A batch write keeps a full page in one transaction (redb) or one round trip
-/// (Turso). When the batch is rejected the page is retried one episode at a time
-/// so a single bad row cannot discard the rest, and the retry stops at the first
-/// hard failure: the applied episodes stay a prefix of the page's keyset order,
-/// which is what makes resuming from the previous watermark safe.
-///
-/// Returns how many episodes were written, or `(written, reason)` for the first
-/// failure that must leave the run incomplete.
-async fn write_episodes(
-    destination: &Arc<dyn StorageBackend>,
-    episodes: &[Episode],
-    progress: &dyn Fn(&str),
-) -> Result<usize, (usize, String)> {
-    if episodes.is_empty() {
-        return Ok(0);
-    }
-    match destination.store_episodes_batch(episodes).await {
-        Ok(()) => return Ok(episodes.len()),
-        Err(batch_error) => {
-            progress(&format!(
-                "batch write of {} episodes failed ({batch_error}); retrying one at a time",
-                episodes.len()
-            ));
-        }
-    }
-
-    let mut written = 0;
-    for episode in episodes {
-        if let Err(e) = destination.store_episode(episode).await {
-            return Err((
-                written,
-                format!(
-                    "episode {} failed to write to the cache: {e}",
-                    episode.episode_id
-                ),
-            ));
-        }
-        written += 1;
-    }
-    Ok(written)
-}
-
-/// Mirror an episode's linked patterns, heuristics, and summary to the cache.
-///
-/// Linked records stay best effort (ADR-076: sync is reconciliation, not
-/// extraction): a missing linked row is skipped and a failed write is counted as
-/// a warning, so one optional record cannot abort the episode pass. Every
-/// attempt is visible in the report.
-async fn mirror_linked_records(
-    source: &Arc<dyn StorageBackend>,
-    destination: &Arc<dyn StorageBackend>,
-    episode: &Episode,
-    linked: &mut LinkedCounts,
-    progress: &dyn Fn(&str),
-) {
-    for pattern_id in &episode.patterns {
-        match source.get_pattern(*pattern_id).await {
-            Ok(Some(pattern)) => match destination.store_pattern(&pattern).await {
-                Ok(()) => linked.patterns += 1,
-                Err(e) => {
-                    linked.warnings += 1;
-                    progress(&format!(
-                        "warning: pattern {pattern_id} was not cached: {e}"
-                    ));
-                }
-            },
-            Ok(None) => {}
-            Err(e) => {
-                linked.warnings += 1;
-                progress(&format!(
-                    "warning: pattern {pattern_id} could not be read from the source: {e}"
-                ));
-            }
-        }
-    }
-
-    for heuristic_id in &episode.heuristics {
-        match source.get_heuristic(*heuristic_id).await {
-            Ok(Some(heuristic)) => match destination.store_heuristic(&heuristic).await {
-                Ok(()) => linked.heuristics += 1,
-                Err(e) => {
-                    linked.warnings += 1;
-                    progress(&format!(
-                        "warning: heuristic {heuristic_id} was not cached: {e}"
-                    ));
-                }
-            },
-            Ok(None) => {}
-            Err(e) => {
-                linked.warnings += 1;
-                progress(&format!(
-                    "warning: heuristic {heuristic_id} could not be read from the source: {e}"
-                ));
-            }
-        }
-    }
-
-    if !(source.supports_episode_summaries() && destination.supports_episode_summaries()) {
-        return;
-    }
-    match source.get_episode_summary(episode.episode_id).await {
-        Ok(Some(summary)) => match destination.store_episode_summary(&summary).await {
-            Ok(()) => linked.summaries += 1,
-            Err(e) => {
-                linked.warnings += 1;
-                progress(&format!(
-                    "warning: summary for {} was not cached: {e}",
-                    episode.episode_id
-                ));
-            }
-        },
-        Ok(None) => {}
-        Err(e) => {
-            linked.warnings += 1;
-            progress(&format!(
-                "warning: summary for {} could not be read from the source: {e}",
-                episode.episode_id
-            ));
-        }
-    }
-}
-
+#[cfg(test)]
+#[path = "sync_deletion_tests.rs"]
+mod deletion_tests;
 #[cfg(test)]
 #[path = "sync_tests.rs"]
 mod tests;

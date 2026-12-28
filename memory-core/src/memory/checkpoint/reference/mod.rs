@@ -27,15 +27,17 @@
 //!   impossible budget is a defined error rather than an oversized payload.
 //!
 //! The module is a pure comparison: it neither reads nor writes the store, and
-//! no CLI or MCP surface exposes it. [`measure`] records the byte comparison
+//! no CLI or MCP surface exposes it. [`measure()`] records the byte comparison
 //! that decides whether that parity is worth building; the recorded outcome
 //! lives in `plans/STATUS/spikes/handoff-reference-2026-12-28.json`.
 
-mod measure;
+mod measurement;
 mod read;
 mod summary;
 
-pub use measure::{CaseMeasurement, MeasureCase, MeasurementReport, MeasurementVerdict, measure};
+pub use measurement::{
+    CaseMeasurement, MeasureCase, MeasurementReport, MeasurementVerdict, measure,
+};
 pub use read::{
     MIN_READ_BYTES, ReferenceReadError, ReferenceReadRequest, ResolvedFinding, resolve_reference,
 };

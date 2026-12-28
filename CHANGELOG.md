@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `do-memory-core` carries the checkpoint-scoped handoff reference prototype from
+  issue #1469: `assemble_summary` lists metadata-only finding references,
+  `resolve_reference` resolves one of them read-only against the snapshot that
+  recorded it, and `measure` replays an investigation against the compact and full
+  packs. A reference embeds no finding text, keeps unknown provenance unknown, never
+  widens a read to a pack dump, applies the caller's access rules, and refuses an
+  impossible budget explicitly. On a six-finding, eight-step fixture a single-finding
+  replay costs 1516 B against the 3936 B compact pack while keeping the evidence
+  intact, and a replay needing all six findings costs 4365 B, so the compact default
+  stays the route for detail-heavy work
+  (`plans/STATUS/spikes/handoff-reference-2026-12-28.json`).
+
 ## [0.2.2] - 2026-12-27
 
 ### Changed

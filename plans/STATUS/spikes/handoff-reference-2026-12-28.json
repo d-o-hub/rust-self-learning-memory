@@ -1,0 +1,86 @@
+{
+  "id": "handoff-reference-2026-12-28",
+  "title": "Checkpoint-scoped handoff references with targeted reads (#1469)",
+  "commit": "1a978dfdad2e9c9a8886cfbf98d55e76a1ec1de4",
+  "timestamp": "2026-12-28T15:05:11Z",
+  "owner": "agent (vibe session)",
+  "branch": "vibe/handoff-reference-e4a444",
+  "producer": "manual (deterministic fixture replayed by `cargo test -p do-memory-core --lib reference::`)",
+  "commands": [
+    "cargo test -p do-memory-core --lib (1636 passed, 18 in reference::)",
+    "cargo clippy -p do-memory-core --all-targets",
+    "./scripts/check-loc.sh",
+    "./scripts/validate-feature-spike.sh plans/STATUS/spikes/handoff-reference-2026-12-28.json"
+  ],
+  "metrics": {
+    "fixture_checkpoint": "6 findings with 208-byte texts, 8 steps with 170-byte actions and 180-byte results, 1 decision, 1 pending action, 1 pattern, 1 heuristic, 1 artifact",
+    "fixture_budget": "HandoffBudget::default() (8192-byte ceiling, 10 findings, 5 excerpts)",
+    "compact_pack_bytes": 3936,
+    "full_pack_bytes": 5876,
+    "single_failure_replay": {
+      "needed_findings": 1,
+      "summary_budget_bytes": 1024,
+      "summary_bytes": 1015,
+      "read_bytes": 501,
+      "selective_bytes": 1516,
+      "calls": 2,
+      "saved_bytes_vs_compact": 2420,
+      "saved_pct_vs_compact": 61.5,
+      "saved_bytes_vs_full": 4360,
+      "evidence_preserved": true
+    },
+    "single_failure_replay_wide_summary_budget": {
+      "summary_budget_bytes": 2048,
+      "summary_bytes": 1387,
+      "read_bytes": 501,
+      "selective_bytes": 1888,
+      "calls": 2,
+      "saved_bytes_vs_compact": 2048,
+      "saved_pct_vs_compact": 52.0,
+      "evidence_preserved": true
+    },
+    "detail_heavy_replay_default_budget": {
+      "needed_findings": 6,
+      "summary_budget_bytes": 1024,
+      "summary_bytes": 1015,
+      "read_bytes": 1960,
+      "selective_bytes": 2975,
+      "calls": 7,
+      "saved_bytes_vs_compact": 961,
+      "unresolved": ["f-5", "f-6"],
+      "evidence_preserved": false,
+      "reason": "the default 1024-byte summary ceiling lists 4 of 6 references, so two findings are unreachable through the route"
+    },
+    "detail_heavy_replay_wide_summary_budget": {
+      "needed_findings": 6,
+      "summary_budget_bytes": 2048,
+      "summary_bytes": 1387,
+      "read_bytes": 2978,
+      "selective_bytes": 4365,
+      "calls": 7,
+      "saved_bytes_vs_compact": -429,
+      "evidence_preserved": true,
+      "reason": "listing every reference costs more than the compact pack that already carries their text"
+    },
+    "no_full_dump_fallback": true,
+    "impossible_budget_is_explicit_error": true,
+    "cross_checkpoint_reference_rejected": true,
+    "unknown_provenance_stays_unknown": true,
+    "restricted_sibling_absent_from_both_views": true,
+    "tests_passed": 18,
+    "tests_failed": 0
+  },
+  "preapproved_thresholds": {
+    "source": "issue #1469 Decision section, fixed before measurement",
+    "single_failure_replay_must_cost_fewer_bytes_than_compact": true,
+    "evidence_must_survive_the_targeted_read": true,
+    "route_must_never_fall_back_to_a_full_dump": true,
+    "impossible_budget_must_be_an_explicit_error": true,
+    "parity_only_when_both_hold": true
+  },
+  "result": "pass for the single-finding route, fail for the detail-heavy route: 1516 B against a 3936 B compact pack (minus 61.5%, two calls instead of one) with the evidence intact at the default summary budget, and 1888 B (minus 52%) once every reference is listed; needing all six findings costs 4365 B, more than the compact pack, and at the default summary budget two references are not even listable",
+  "decision": "GO",
+  "implementation_status": "prototype landed in memory-core (`assemble_summary`, `resolve_reference`, `measure`), no CLI or MCP surface; parity stays gated on the measured boundary",
+  "rationale": "Targeted reads beat the compact pack exactly when a resumed worker needs one or a few findings: the summary pays metadata once and the worker pays text once. They lose when most findings are needed, because the compact pack already amortises their text over one call, and because a summary ceiling that keeps the route cheap cannot list many references. The GO therefore approves CLI/MCP parity for a single-reference read path, not a selective replacement of the compact default, which stays unchanged.",
+  "reviewers": []
+}

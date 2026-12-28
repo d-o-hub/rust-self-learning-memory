@@ -20,6 +20,8 @@ mod tests_restore_plan;
 #[cfg(test)]
 mod tests_roundtrip;
 #[cfg(test)]
+mod tests_staging;
+#[cfg(test)]
 mod tests_types;
 mod types;
 

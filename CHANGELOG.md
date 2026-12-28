@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays the route for detail-heavy work
   (`plans/STATUS/spikes/handoff-reference-2026-12-28.json`).
 
+### Fixed
+- `backup list`, `backup verify` and `backup restore` no longer see an archive that
+  `create` staged as `.<name>.<backup-id>.tmp` and never renamed into place (issue
+  #1485). Both directory scans share one staging-name predicate and skip that entry
+  before reading any bytes, so a staged archive cannot be listed as a backup, cannot be
+  selected by directory + ID, and stays out of the available-ID diagnostics, while a
+  published custom filename, a dotfile archive and every legacy archive keep their
+  current behaviour.
+
 ## [0.2.2] - 2026-12-27
 
 ### Changed

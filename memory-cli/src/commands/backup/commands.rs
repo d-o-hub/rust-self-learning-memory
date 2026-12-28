@@ -164,6 +164,12 @@ pub(super) async fn collect_backups(path: &Path) -> anyhow::Result<(Vec<BackupIn
             if !entry.file_type().await?.is_file() {
                 continue;
             }
+            let name = entry.file_name().to_string_lossy().to_string();
+            // An archive this command staged but never renamed into place is
+            // not a backup the reader may list.
+            if resolve::is_staging_name(&name) {
+                continue;
+            }
             let file = entry.path();
             // A file that is not an archive is not reported as a backup.
             let Some((header, episodes, patterns, size, compressed)) =
@@ -172,7 +178,6 @@ pub(super) async fn collect_backups(path: &Path) -> anyhow::Result<(Vec<BackupIn
                 continue;
             };
             total_size += size;
-            let name = entry.file_name().to_string_lossy().to_string();
             let id = header
                 .as_ref()
                 .map(|header| header.backup_id.to_string())

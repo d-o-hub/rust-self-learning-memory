@@ -1,9 +1,9 @@
 # Plans Directory
 
-**Workspace**: `v0.2.2` (post-release development bump) ·
-**Latest published tag**: `v0.2.1`
-(`151ad437`, GitHub Release 2026-12-18T08:09:17Z, 37 assets) · **Main baseline**:
-`151ad437` · **Last updated**: 2026-12-18
+**Workspace**: `v0.2.3` (post-release development bump) ·
+**Latest published tag**: `v0.2.2`
+(`9fc59aaa`, GitHub Release 2026-12-29T00:37:36Z, 37 assets) · **Main baseline**:
+`9fc59aaa` · **Last updated**: 2026-12-29
 **Open PRs / issues**: `gh pr list --state open` / `gh issue list --state open` are the
 live sources; Dependabot group PRs may be open
 **Policy**: ADR-039 (canonical active set) + ADR-072 (authority / release path)

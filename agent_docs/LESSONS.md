@@ -2656,3 +2656,56 @@ Compact log for non-obvious workflow learnings. Pair each entry here with a shor
   (`scripts/harness-check.sh`, issue #1246).
 - References: `scripts/check-docs-integrity.sh`, `.github/workflows/ci.yml`,
   `plans/README.md`, `scripts/harness-check.sh`, PR #1412.
+
+## LESSON-104: A change merged after release preparation ships undocumented (2026-12-29)
+
+- Issue: `v0.2.2` shipped the checkpoint-scoped handoff references (#1469) and the
+  backup staging-archive fix (#1485), and its published GitHub release notes name
+  neither. The changelog carried both under `## [Unreleased]` while the release was
+  tagged, and the notes the maintainers read came from the `## [0.2.2]` section only.
+- Root cause: release preparation (#1481) finalizes the changelog and the version
+  docs, but the tracker gate keeps the repository open for review, so ordinary work
+  still merges afterwards — straight into `[Unreleased]`. cargo-dist renders notes
+  from the released version's section, so post-preparation work is invisible, and
+  nothing at ship time compared `[Unreleased]` against the tag.
+- Why it matters: the release is the artifact users read. A note-less feature is
+  indistinguishable from one that was never shipped, and the drift issue that asked
+  for the release closes green either way, so the gap survives review.
+- Detection: before tagging, `git log v<previous>..HEAD --oneline` against the
+  changelog's released section; or simply read `## [Unreleased]` on the release
+  commit — an empty section is the invariant, not a nicety.
+- Fix: `scripts/verify-release-state.sh` (always run by `ship` twice, in validate and
+  again before the tag) now refuses a non-empty `[Unreleased]` for the version being
+  released and prints the first entries it will not hold back. Fixtures in
+  `scripts/test-release-workflow.sh --publish-fixtures` prove both directions. The
+  repair for an already-published tag is the post-release PR: move the bullets under
+  their released section (this repository's `0.2.3` bump did exactly that) and accept
+  that the published, immutable notes stay as generated.
+- References: `scripts/verify-release-state.sh`, `scripts/test-release-workflow.sh`,
+  `docs/releasing.md`, `CHANGELOG.md`, PRs #1481, #1486, #1487, #1488.
+
+## LESSON-105: A tag run can die before any job starts, and only a re-run can save it (2026-12-29)
+
+- Issue: pushing `v0.2.2` produced a Release run whose `build-local-artifacts
+  (aarch64-apple-darwin)` job sat 15 minutes and was `cancelled` with *"The job was
+  not acquired by Runner of type hosted even after multiple attempts"*, so `host`,
+  `dispatch-publish` and `announce` skipped: the tag existed, nothing was published.
+  A second attempt failed the same way; the fourth was green end to end.
+- Root cause: hosted `macos-15` (arm64) capacity, not a workflow defect — the label
+  is already the post-LESSON-083 pin. The first automatic reaction, "delete the tag
+  and re-ship", is unavailable by design: `release.yml` is tag-only (ADR-072) and
+  `ship` refuses while the tag exists, so the tag must not be recreated anyway.
+- Why it matters: the failure looks like a code or config fault and invites surgery
+  on a workflow whose remaining jobs were all fine. It also cannot be repaired by an
+  agent at all when its token lacks `actions: write` — `gh run rerun` answers
+  *"Resource not accessible by integration"* — so the recovery has to be handed to a
+  maintainer with the exact action named, and pretending otherwise wastes a release
+  window.
+- Detection: `gh run view <id> --json jobs` shows a job with `conclusion: cancelled`
+  and an empty step list; the run's annotations carry the runner-acquisition message.
+- Fix: `scripts/release-manager.sh wait-release` now prints the failing jobs, then —
+  when a job was cancelled — the rerun command, the permission it needs, and the
+  prohibition on touching the tag (`gh run rerun <id> --failed` reuses `preflight`,
+  `plan` and every completed build, and publishing stays inside `release.yml`).
+- References: `scripts/release-manager.sh`, `.agents/skills/release-guard/SKILL.md`,
+  `dist-workspace.toml`, run 52354272132, LESSON-083.

@@ -110,9 +110,16 @@ is idempotent.
    auto-maintained `release-drift` issue is excluded by label).
 4. `do-harness verify --set verification --strict --record` on the release commit.
 5. `./scripts/release-manager.sh ship --execute` — tags `v<version>`, triggers
-   `.github/workflows/release.yml` (draft-first, with attestations).
-6. `./scripts/release-manager.sh wait-release` — then verify the published
-   artifacts.
+   `.github/workflows/release.yml` (draft-first, with attestations). Its validate
+   phase refuses a non-empty `## [Unreleased]`: cargo-dist builds the release notes
+   from the version section alone, so anything still filed under `[Unreleased]`
+   would ship undocumented (LESSON-104).
+6. `./scripts/release-manager.sh wait-release` — if the run dies before a job
+   starts, the message names the cancelled job and the retry
+   (`gh run rerun <id> --failed`, which needs `actions: write`); never delete or
+   re-push the tag (LESSON-105). Then `./scripts/dogfood-released-cli.sh v<version>`
+   — one command for the digest match, `--version`, the Turso capability probe, the
+   end-to-end workflow against a fresh database, and the closeout record block.
 7. Post-release: bump the workspace in a follow-up PR, so version drift stays
    `version_not_advanced` rather than an untagged release candidate. Drop the
    `## [<new version>] - <date>` heading `prepare` inserts on the way: it is a
@@ -126,5 +133,6 @@ is idempotent.
 - `.agents/skills/release-guard/SKILL.md` — the agent-facing release path
 - `.agents/skills/release-cadence-manager/SKILL.md` — drift detection and cadence
 - `scripts/check-release-blockers.sh`, `scripts/verify-release-state.sh`
+- `scripts/dogfood-released-cli.sh` — the mandatory post-ship check of a published asset
 - `scripts/lib/release-version.sh` — the derivation and rewrite primitives
 - `scripts/test-release-version.sh` — the hermetic self-test (`release-version` sensor)

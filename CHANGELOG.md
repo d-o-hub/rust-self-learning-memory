@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `./scripts/dogfood-released-cli.sh vX.Y.Z` performs the mandatory post-ship check of a
+  published asset in one command: it downloads `do-memory-cli` for the host target,
+  matches its SHA-256 against the digest GitHub advertises for that asset, asserts
+  `--version`, probes the Turso surface, runs `dogfood-coding-workflow.sh` against a fresh
+  database, and prints the closeout record (tag, digest, database, episodes, parity). It
+  refuses to report success unless every step holds, and keeps its log when the workflow
+  fails.
+
+### Changed
+- `release-manager.sh ship` refuses a non-empty `## [Unreleased]` for the version being
+  released (LESSON-104). cargo-dist renders the release notes from the version section
+  alone, so a change merged after the release-preparation PR used to ship undocumented —
+  as #1469 and #1485 did on `v0.2.2`. `verify-release-state.sh` gained `--changelog
+  <path>` so the gate is testable, and `scripts/test-release-workflow.sh` proves both
+  directions.
+- `release-manager.sh wait-release` names the failing jobs and, when one was cancelled
+  before it acquired a hosted runner, prints the rerun command, the `actions: write` it
+  needs, and the prohibition on deleting or re-pushing the tag (LESSON-105).
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

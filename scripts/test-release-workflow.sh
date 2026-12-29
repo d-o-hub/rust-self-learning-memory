@@ -226,14 +226,61 @@ STUB
   echo "OK: ci-check event filtering fixtures"
 }
 
+check_unreleased_changelog_gate() {
+  # LESSON-104: a change merged after the release-preparation PR sits under
+  # [Unreleased], where cargo-dist never reads it, and ships undocumented.
+  # Release time is the last moment this is fixable, so verify-release-state
+  # must refuse a non-empty [Unreleased] when the version section exists.
+  local dir bad good out
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' RETURN
+
+  bad="$dir/bad.md"
+  printf '%s\n' \
+    '# Changelog' \
+    '' \
+    '## [Unreleased]' \
+    '' \
+    '### Added' \
+    '- shipped after the release-preparation PR' \
+    '' \
+    '## [0.2.3] - 2026-12-29' \
+    '' \
+    '### Fixed' \
+    '- something else' >"$bad"
+  out=$(./scripts/verify-release-state.sh --check-unreleased --changelog "$bad" 2>&1 || true)
+  grep -q '\[Unreleased\] is not empty while releasing' <<<"$out" \
+    || fail "a non-empty [Unreleased] must block the release (LESSON-104); got: $out"
+  grep -q 'shipped after the release-preparation PR' <<<"$out" \
+    || fail "the gate must name the entries it refuses to hold back; got: $out"
+
+  good="$dir/good.md"
+  printf '%s\n' \
+    '# Changelog' \
+    '' \
+    '## [Unreleased]' \
+    '' \
+    '## [0.2.3] - 2026-12-29' \
+    '' \
+    '### Added' \
+    '- everything is filed under its release' >"$good"
+  out=$(./scripts/verify-release-state.sh --check-unreleased --changelog "$good" 2>&1 || true)
+  grep -q '\[Unreleased\] is empty' <<<"$out" \
+    || fail "an empty [Unreleased] must pass the gate; got: $out"
+
+  echo "OK: unreleased-changelog gate fixtures"
+}
+
 case "$MODE" in
   --fixtures)
     check_release_authority
+    check_unreleased_changelog_gate
     check_ci_check_event_filtering
     ;;
   --publish-fixtures)
     check_release_authority
     check_publish_fixtures
+    check_unreleased_changelog_gate
     check_ci_check_event_filtering
     ;;
   -h|--help)

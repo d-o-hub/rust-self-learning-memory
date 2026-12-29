@@ -506,7 +506,28 @@ do_wait_release() {
           gh release view "$tag" 2>/dev/null || gh release list --limit 3
           exit 0
         fi
-        echo "❌ Release workflow finished with: $conclusion" >&2
+        local run_id cancelled
+        run_id=$(echo "$row" | jq -r '.databaseId')
+        echo "❌ Release workflow $run_id finished with: $conclusion" >&2
+        gh run view "$run_id" --json jobs \
+          --jq '.jobs[] | "  \(.conclusion // .status)  \(.name)"' >&2 2>/dev/null || true
+        # A job that is `cancelled` before any step ran never acquired a hosted
+        # runner (macOS arm64 capacity, LESSON-083). The tag and every completed
+        # build are still good, so the recovery is a re-run, never a new tag: the
+        # publish path is tag-only (ADR-072) and `ship` refuses an existing tag.
+        cancelled=$(gh run view "$run_id" --json jobs \
+          --jq -r '.jobs[] | select(.conclusion == "cancelled") | .name' 2>/dev/null || true)
+        if [[ -n "$cancelled" ]]; then
+          echo "" >&2
+          echo "A cancelled job usually never acquired a hosted runner (hosted-runner" >&2
+          echo "capacity). Everything that did build is reusable — retry the failed jobs:" >&2
+          echo "  gh run rerun $run_id --failed" >&2
+          echo "That call needs actions: write. Without it, a maintainer can use" >&2
+          echo "\"Re-run failed jobs\" in the run UI; nothing is published until it passes." >&2
+          echo "Never delete or re-push the tag: release.yml is tag-only (ADR-072) and" >&2
+          echo "ship refuses while the tag exists (LESSON-105)." >&2
+        fi
+        echo "Detail: gh run view $run_id --log-failed" >&2
         exit 1
       fi
     fi

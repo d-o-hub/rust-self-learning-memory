@@ -141,7 +141,10 @@ parse-changelog CHANGELOG.md "$VERSION" >/dev/null
 ## After ship
 
 - Confirm: `gh release view vX.Y.Z`
-- **Mandatory shipped-CLI dogfood before declaring the release complete:** download
+- **Mandatory shipped-CLI dogfood before declaring the release complete:**
+  `./scripts/dogfood-released-cli.sh vX.Y.Z` runs the whole contract below and prints
+  the closeout record — use it instead of the manual steps, and fall back to them only
+  when the script cannot run (no `gh`, unsupported host). It downloads
   `do-memory-cli` from this tag's published assets (never substitute a dev build);
   verify its SHA-256 against GitHub's published asset digest and confirm
   `--version` reports the version matching `vX.Y.Z` — those two prove
@@ -230,6 +233,8 @@ parse-changelog CHANGELOG.md "$VERSION" >/dev/null
 | Advisory-driven main red (Cargo Deny / Dependency Audit) | Fix main with a lockfile-only PR first; scope from **both** `cargo deny check advisories` and `cargo audit --json` — one tool green does not mean main green (LESSON-046/047) |
 | `Check for unreleased changes` red on the version PR | Cadence is critical; the PR needs `release-preparation`. If the bot already applied it, `gh run rerun` replays the label-less payload — toggle the label as a human: `gh pr edit <n> --remove-label release-preparation && gh pr edit <n> --add-label release-preparation` (LESSON-049). `release-preparation` is the **release PR's own label**: applying it to an unrelated PR to force a clean re-run is a deadlock breaker, not a fix — strip it again |
 | Everything green but `mergeStateStatus` stays `BLOCKED` / the release PR will not merge | `strict_required_status_checks_policy` makes merges **serial**: one merge puts every other branch `BEHIND` and re-queues its required runs, so head SHAs are ephemeral. Merge one PR at a time, re-read `gh pr view <n> --json headRefOid,mergeStateStatus` immediately before any merge/readiness claim, and batch docs/skills edits into **one** push (each push restarts the suite; `edited` does not) |
+| `[Unreleased]` has entries while you are shipping | cargo-dist builds the release notes from the released version's section only, so those entries would ship undocumented (LESSON-104). `verify-release-state.sh` now refuses it: move the bullets into `## [X.Y.Z]` and re-run `ship`. A change merged after the release-preparation PR is the usual cause — the tracker stays open for review after preparation |
+| The tag run has a job `cancelled` with no steps, run after run | Hosted-runner capacity, not a workflow defect (LESSON-105). A re-run is the only recovery: `gh run rerun <id> --failed` reuses `preflight`, `plan` and every completed build. That call needs `actions: write`; without it, hand the maintainer the run URL and "Re-run failed jobs". Never delete or re-push the tag — `release.yml` is tag-only (ADR-072) and `ship` refuses an existing tag |
 | Tag already on remote | Do not retag blindly — inspect `gh release view` first. A tag whose run published nothing (cancelled before `host`) has no release object, so it is safe to delete on both sides and re-push after the fix lands; a published immutable release is not |
 | The tag run's macOS job is `cancelled` a second after `started_at` (`The configuration 'macos-14-arm64-us-default' is not supported`) | A retired runner image, not a workflow bug. GitHub retired macOS 14 on 2026-11-02 and the pinned `dist` 0.30.4 still defaults `aarch64-apple-darwin` to it, so the job never gets a runner and `host`/`announce`/`dispatch-publish` all skip. Pin the label in `dist-workspace.toml` under `[dist.github-custom-runners]` (arm64 macOS = `macos-15`, x64 = `macos-15-intel`), prove it with `dist host --steps=create --tag=vX.Y.Z --output-format=json \| jq -r '.ci.github.artifacts_matrix.include[] \| .runner'`, land it on main, then delete the tag on both sides and re-run `ship` (LESSON-083) |
 | release.yml failed preflight | Version/tag mismatch — delete bad tag only after review |

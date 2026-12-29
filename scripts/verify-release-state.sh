@@ -19,17 +19,20 @@ readonly PROJECT_ROOT
 
 CHECK_TAG=false
 CHECK_UNRELEASED=false
+CHANGELOG_PATH="CHANGELOG.md"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --check-tag) CHECK_TAG=true; shift ;;
     --check-unreleased) CHECK_UNRELEASED=true; shift ;;
+    --changelog) CHANGELOG_PATH="${2:?--changelog needs a path}"; shift 2 ;;
     -h|--help)
       echo "Usage: $(basename "$0") [--check-tag] [--check-unreleased]"
       echo ""
       echo "Options:"
       echo "  --check-tag         Verify latest git tag matches Cargo.toml version"
       echo "  --check-unreleased  Warn if unreleased feat/fix commits exist on main"
+      echo "  --changelog <path>  Changelog to inspect (default CHANGELOG.md)"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -195,16 +198,33 @@ fi
 # Required format matches v0.1.34: ## Release Notes + version section + downloads.
 echo ""
 echo "── Checking CHANGELOG.md ──"
-if [[ -f "CHANGELOG.md" ]]; then
-  if grep -q "## \[${WORKSPACE_VERSION}\]\|## v${WORKSPACE_VERSION}\|## ${WORKSPACE_VERSION}" CHANGELOG.md; then
+if [[ -f "$CHANGELOG_PATH" ]]; then
+  if grep -q "## \[${WORKSPACE_VERSION}\]\|## v${WORKSPACE_VERSION}\|## ${WORKSPACE_VERSION}" "$CHANGELOG_PATH"; then
     echo "  ✅ CHANGELOG.md has entry for v$WORKSPACE_VERSION"
+    # A change merged after the release-preparation PR lands under [Unreleased]
+    # and cargo-dist never sees it: the generated GitHub release notes are built
+    # from the version section alone, so the shipped change is documented nowhere
+    # (v0.2.2 shipped #1469 and #1485 that way, LESSON-104). Release time is when
+    # that is still fixable, so refuse to continue with a non-empty [Unreleased].
+    UNRELEASED_BODY=$(awk '/^## \[Unreleased\]/{flag=1;next} /^## \[/{flag=0} flag' "$CHANGELOG_PATH" \
+      | grep -vE '^[[:space:]]*$' || true)
+    if [[ -n "$UNRELEASED_BODY" ]]; then
+      echo "  ❌ CHANGELOG.md [Unreleased] is not empty while releasing v$WORKSPACE_VERSION"
+      echo "     Move those entries into '## [$WORKSPACE_VERSION]' before tagging:"
+      printf '%s\n' "$UNRELEASED_BODY" | sed -n '1,3p' | sed 's/^/       /'
+      echo "     cargo-dist builds the release notes from the version section only,"
+      echo "     so anything left under [Unreleased] ships undocumented (LESSON-104)."
+      failures=$((failures + 1))
+    else
+      echo "  ✅ CHANGELOG.md [Unreleased] is empty"
+    fi
   else
     echo "  ❌ CHANGELOG.md missing entry for v$WORKSPACE_VERSION"
     failures=$((failures + 1))
   fi
 
   # Unique Keep-a-Changelog version headings (exclude Unreleased and dated suffixes)
-  DUP_VERS=$(grep -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md \
+  DUP_VERS=$(grep -oE '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' "$CHANGELOG_PATH" \
     | while IFS= read -r line; do
         # strip ## [ and trailing ]
         ver="${line#\#\# \[}"
@@ -224,8 +244,8 @@ if [[ -f "CHANGELOG.md" ]]; then
   fi
 
   if command -v parse-changelog >/dev/null 2>&1; then
-    if parse-changelog CHANGELOG.md >/dev/null 2>&1 \
-      && parse-changelog CHANGELOG.md "$WORKSPACE_VERSION" >/dev/null 2>&1; then
+    if parse-changelog "$CHANGELOG_PATH" >/dev/null 2>&1 \
+      && parse-changelog "$CHANGELOG_PATH" "$WORKSPACE_VERSION" >/dev/null 2>&1; then
       echo "  ✅ parse-changelog accepts CHANGELOG.md and extracts v$WORKSPACE_VERSION"
     else
       echo "  ❌ parse-changelog cannot parse CHANGELOG.md / v$WORKSPACE_VERSION"
@@ -233,7 +253,7 @@ if [[ -f "CHANGELOG.md" ]]; then
       while IFS= read -r dline; do
         [[ -z "$dline" ]] && continue
         echo "       ${dline}"
-      done < <(parse-changelog CHANGELOG.md 2>&1 | head -3 || true)
+      done < <(parse-changelog "$CHANGELOG_PATH" 2>&1 | head -3 || true)
       failures=$((failures + 1))
     fi
   else
@@ -243,7 +263,7 @@ if [[ -f "CHANGELOG.md" ]]; then
     warnings=$((warnings + 1))
   fi
 else
-  echo "  ⚠️  CHANGELOG.md not found"
+  echo "  ⚠️  $CHANGELOG_PATH not found"
   warnings=$((warnings + 1))
 fi
 

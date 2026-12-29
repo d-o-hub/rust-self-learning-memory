@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
 ### Added
 - `do-memory-core` carries the checkpoint-scoped handoff reference prototype from
   issue #1469: `assemble_summary` lists metadata-only finding references,
@@ -19,17 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intact, and a replay needing all six findings costs 4365 B, so the compact default
   stays the route for detail-heavy work
   (`plans/STATUS/spikes/handoff-reference-2026-12-28.json`).
-
-### Fixed
-- `backup list`, `backup verify` and `backup restore` no longer see an archive that
-  `create` staged as `.<name>.<backup-id>.tmp` and never renamed into place (issue
-  #1485). Both directory scans share one staging-name predicate and skip that entry
-  before reading any bytes, so a staged archive cannot be listed as a backup, cannot be
-  selected by directory + ID, and stays out of the available-ID diagnostics, while a
-  published custom filename, a dotfile archive and every legacy archive keep their
-  current behaviour.
-
-## [0.2.2] - 2026-12-27
 
 ### Changed
 - The tracked `do-harness` pin moves to `v0.12.0` (no breaking changes; both compat
@@ -161,6 +152,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   count over the measured execution time (zero when idle), and `last_sync_timestamp` is absent
   until a sync has run. Stored bytes and client connections are not observable from the
   process, so they report `null` (json) and `unavailable` (human) instead of a placeholder.
+- `backup list`, `backup verify` and `backup restore` no longer see an archive that
+  `create` staged as `.<name>.<backup-id>.tmp` and never renamed into place (issue
+  #1485). Both directory scans share one staging-name predicate and skip that entry
+  before reading any bytes, so a staged archive cannot be listed as a backup, cannot be
+  selected by directory + ID, and stays out of the available-ID diagnostics, while a
+  published custom filename, a dotfile archive and every legacy archive keep their
+  current behaviour.
 
 ## [0.2.1] - 2026-12-18
 

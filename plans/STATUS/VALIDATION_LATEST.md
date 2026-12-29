@@ -1,12 +1,35 @@
-# Validation Latest — 2026-11-24 (post-`v0.1.50` features + 0.1.51 development)
+# Validation Latest — 2026-12-29 (`v0.2.2` release + 0.2.3 development)
 
-**Workspace**: `0.1.51` (post-release development bump) · **Released tag**: `v0.1.50`
-(`0fe1b89d`) · **Main baseline**: `eb076391` (after #1289, #1291, #1290)
-**Scope**: `v0.1.50` release, crates.io publication, released-CLI dogfood, `0.1.51` bump,
-the R-F2 tracing/lifecycle/learning-orchestrator merges, the adaptive source-discovery
-example (#1281 + candidate window), and durable `EpisodeSummary` + `WG-075` retention
-cleanup across core, storage wrappers, sync, CLI, and MCP.
+**Workspace**: `0.2.3` (post-release development bump) · **Released tag**: `v0.2.2`
+(`9fc59aaa`, published 2026-12-29T00:37:36Z, 37 assets) · **Main baseline**: `9fc59aaa`
+**Scope**: `v0.2.2` release and crates.io publication, the released-CLI dogfood that closed
+the ACT-425 feature gap, the checkpoint-scoped handoff reference prototype (#1469) with its
+recorded byte measurement, the backup staging-archive fix (#1485), and the `0.2.3`
+development bump.
 **Previous full record**: [`archive/2026/VALIDATION_2026-11-01.md`](archive/2026/VALIDATION_2026-11-01.md)
+
+## `v0.2.2` release, crates.io chain and released-CLI dogfood — 2026-12-29
+
+Release-drift issue #1472 drove this cycle; the release-preparation docs had already landed
+in #1481, so the work below is what shipped *after* them.
+
+| Check | Command / evidence | Result |
+|-------|--------------------|--------|
+| Tracker clear before tagging | `./scripts/check-release-blockers.sh` | ✅ no open PRs; only the self-maintaining `release-drift` issue excluded |
+| Tag state | `git ls-remote --tags origin 'refs/tags/v0.2.2*'` | ✅ annotated `v0.2.2` (`9575ff4f`) peeling to `9fc59aaa` = `origin/main` |
+| Main CI on the release commit | `./scripts/release-manager.sh status` | ✅ 0 pending, 0 failed gating runs on `9fc59aaa` |
+| Ship | `./scripts/release-manager.sh ship --execute --skip-local-tests` | ✅ blocker gate + version docs + ci-check green, tag pushed; local Phase 1 skipped because the sandbox has no `cargo-nextest` and no OpenSSL dev headers, so the identical gates ran in CI on the same commit |
+| Tag-time workflow | Release run 52354272132 | ⚠️ attempts 1–2 cancelled: `build-local-artifacts (aarch64-apple-darwin)` never acquired a `macos-15` hosted runner ("not acquired by Runner of type hosted", macOS arm64 capacity notice) |
+| Tag-time workflow retry | same run, attempt 4 | ✅ all jobs green: five artifact builds, `build-global-artifacts`, `host`, `dispatch-publish`, `announce` |
+| Published release | `gh release view v0.2.2` | ✅ published (not draft, not prerelease), 37 assets, generated notes non-empty |
+| crates.io chain | sparse index per crate; `dispatch-publish` job | ✅ `do-memory-core`, `do-memory-storage-turso`, `do-memory-storage-redb`, `do-memory-mcp` all at `0.2.2` |
+| Dogfooded asset | `do-memory-cli-x86_64-unknown-linux-gnu.tar.xz`, 5,621,724 B | ✅ `sha256:a3e3421f29d295e1700d33684033e96c0ba59cf9aabba64450b99644c69594a7` equals GitHub's published asset digest |
+| Provenance | asset binary, `--version` | ✅ `do-memory-cli 0.2.2` |
+| Capability probe (LESSON-098) | `storage --help`; `storage sync` present, durable SQLite sibling written | ✅ Turso handle compiled in — the feature gap that blocked the `v0.2.0` dogfood is closed |
+| Shipped-CLI end-to-end | `DO_MEMORY_CLI=<asset> ./scripts/dogfood-coding-workflow.sh --skip-mcp --skip-harness --db /tmp/dogfood022/dogfood-022.db` | ✅ two consecutive runs, 22 passed / 0 failed each; episodes `39dc996c-5cb7-45cb-ba73-952266e159d2` and `6126e6f7-ee1c-458d-9992-d4e8d8e658dc` |
+| Pattern parity | same run: `pattern list` vs `storage stats` | ✅ 2 patterns listed == `patterns.total_count` 2, with `episodes`/`patterns` tables present in the SQLite sibling |
+| Drift after the tag | `./scripts/check-release-drift.sh` | ✅ `severity=clean`, 0 unreleased commits; the drift workflow closed #1472 |
+| Development bump | this PR: workspace `0.2.3`, both lockfiles, trackers | ✅ `check-release-drift.sh` clean (workspace ahead of the tag); `check-docs-integrity.sh`, `check-changelog-headings.sh`, `check-loc.sh`, `validate-plans.sh --all`, `check-lockfile-sync.sh` green. `verify-release-state.sh --check-unreleased` is a *release-time* gate and reports the expected dev-bump mismatch until the next release-prep PR adds `## [0.2.3]` |
 
 ## Episode summaries, retention cleanup CLI/MCP/wrapper parity & discovery candidate window — 2026-11-24
 

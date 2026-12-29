@@ -1,8 +1,8 @@
 # Current Architecture - Core Components
 
-**Last Updated**: 2026-11-16
-**Workspace Version**: v0.2.1 (Released tag: v0.2.0)
-**Baseline SHA**: `0fe1b89d`
+**Last Updated**: 2026-12-29
+**Workspace Version**: v0.2.3 (Released tag: v0.2.2)
+**Baseline SHA**: `9fc59aaa`
 **Production Readiness**: 100% ✅
 
 ---
@@ -24,7 +24,7 @@ The Self-Learning Memory System is a production-ready Rust 2024 episodic learnin
 
 ### Crate Overview (9 Total)
 
-All member packages are at workspace version **0.2.1** (matching `cargo metadata`).
+All member packages are at workspace version **0.2.3** (matching `cargo metadata`).
 
 | Crate | Purpose | Dependencies | Status |
 |-------|---------|--------------|--------|

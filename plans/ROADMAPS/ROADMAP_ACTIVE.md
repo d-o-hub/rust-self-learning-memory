@@ -1,9 +1,9 @@
 # Active Development Roadmap
 
-**Last Updated**: 2026-12-27
-**Released Version**: v0.2.2 (release preparation; tag and publication pending green main CI)
-**Workspace Version**: 0.2.2 (release preparation)
-**Branch**: `main` @ `7110091e`
+**Last Updated**: 2026-12-29
+**Released Version**: v0.2.2 (released 2026-12-29; tag `v0.2.2` at `9fc59aaa`, 37 assets)
+**Workspace Version**: 0.2.3 (development)
+**Branch**: `main` @ `9fc59aaa`
 **Open PRs / issues**: `gh pr list` / `gh issue list` are the live sources; only this
 post-release bump PR was open when it was written
 
@@ -61,12 +61,12 @@ An item moves back into "active forward work" only on the same evidence.
    `./scripts/check-release-blockers.sh`.
 2. Confirm `dist-workspace.toml` builds `do-memory-cli` with `turso` and the embedding
    features; the `v0.2.0` assets shipped with the CLI's default `redb` feature only.
-3. Land the release-prep PR: CHANGELOG `## [0.2.2]`, `Released Version` docs, version
+3. Land the release-prep PR: CHANGELOG `## [0.2.3]`, `Released Version` docs, version
    references.
 4. `./scripts/release-manager.sh ship --execute` (never `gh release create`).
 5. Dogfood the exact released CLI artifact and record the digest/version/parity in
    `STATUS/VALIDATION_LATEST.md`.
-6. Bump the workspace to `0.2.3` in a follow-up PR.
+6. Bump the workspace to `0.2.4` in a follow-up PR.
 
 ## History
 

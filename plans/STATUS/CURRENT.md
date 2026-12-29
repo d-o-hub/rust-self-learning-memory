@@ -1,17 +1,18 @@
 # Project Status — Self-Learning Memory System
 
-**Last Updated**: 2026-12-27
-**Released Version**: v0.2.2 (release preparation; tag and publication pending green main CI)
-**Workspace Version**: 0.2.2 (release preparation)
+**Last Updated**: 2026-12-29
+**Released Version**: v0.2.2 (released 2026-12-29; tag `v0.2.2` at `9fc59aaa`, 37 assets)
+**Workspace Version**: 0.2.3 (development)
 **Edition**: Rust 2024 (toolchain pinned `1.99.1`)
-**Active plan**: post-`v0.2.1` development (`0.2.2`). `v0.2.0` shipped durable
+**Active plan**: post-`v0.2.2` development (`0.2.3`). `v0.2.0` shipped durable
 `EpisodeSummary` persistence and policy-driven retention cleanup (`WG-075`) across
 `do-memory-core`, `TursoStorage` (plus `ResilientStorage` and `CachedTursoStorage`),
 `RedbStorage`, `StorageSynchronizer`, `do-memory-cli` (`episode view`, `episode cleanup`,
 `storage sync`), and `do-memory-mcp` (`get_episode`, `cleanup_episodes`), plus the
-adaptive-discovery candidate window (`max(limit * 4, 64)`). Remaining: the released-CLI
-dist feature fix (the `v0.2.0` asset is redb-only) and upstream-blocked advisories
-(ACT-404).
+adaptive-discovery candidate window (`max(limit * 4, 64)`). `v0.2.2` closed the
+released-CLI dist feature gap (ACT-425) and shipped the checkpoint-scoped handoff
+reference prototype (#1469) plus the backup staging-archive fix (#1485). Remaining:
+upstream-blocked advisories (ACT-404).
 
 ## Open tracker (live)
 
@@ -26,10 +27,10 @@ dist feature fix (the `v0.2.0` asset is redb-only) and upstream-blocked advisori
 
 | Area | State | Evidence |
 |------|-------|----------|
-| Release | ✅ `v0.2.0` tagged on `725136fe`; release workflow green; 37 assets | release workflow + `gh release view` |
-| crates.io | ✅ all four registered crates at `0.2.0`; `do-memory-cli` / `do-memory-examples` remain unregistered by policy | crates.io API per crate |
-| Released-CLI dogfood | ⛔ `v0.2.0` asset digest `022e3ec4…385e19c6a` matched and `--version` = 0.2.0, but the binary is redb-only: no Turso handle and no embedding provider, so durability/parity cannot run. Fix the dist feature selection and repeat on the next release | `dogfood-coding-workflow.sh` capability probe + this record |
-| Development bump | ✅ workspace `0.2.1`; drift `severity=clean` | `check-release-drift.sh` |
+| Release | ✅ `v0.2.2` tagged on `9fc59aaa` and published 2026-12-29; release workflow green after two hosted-runner retries; 37 assets; release notes non-empty | release workflow attempt 4 + `gh release view v0.2.2` |
+| crates.io | ✅ all four registered crates at `0.2.2` via the OIDC `publish-crates.yml` dispatch; `do-memory-cli` / `do-memory-examples` remain unregistered by policy | sparse index per crate + `dispatch-publish` job |
+| Released-CLI dogfood | ✅ `v0.2.2` asset digest `sha256:a3e3421f…c69594a7` matched and `--version` = 0.2.2; the binary carries the Turso handle, and two runs of `dogfood-coding-workflow.sh --skip-mcp --skip-harness` passed 22/22 with pattern parity (`pattern list` 2 == `storage stats.patterns.total_count` 2) | `plans/STATUS/VALIDATION_LATEST.md` + asset digest from the release API |
+| Development bump | ✅ workspace `0.2.3`; drift `severity=clean` after the `v0.2.2` tag | `check-release-drift.sh` |
 | Harness contract | ✅ pin 0.10.0 measured green; doctrine updated to the 0.10.0 exit tiers | `check-do-harness-compat.sh`, `check-do-harness-doctrine.sh` |
 | Plans tree | ✅ compacted; completed registers and prior snapshots archived | `plans/archive/2026-11-consolidation/` |
 | Agent contract | ✅ `.jules/` and the `GEMINI.md` shim removed; `AGENTS.md` is the single contract | root listing, file-structure workflow |
@@ -38,6 +39,7 @@ dist feature fix (the `v0.2.0` asset is redb-only) and upstream-blocked advisori
 
 | Window | Result |
 |--------|--------|
+| 2026-12-29 | `v0.2.2` release published (37 assets) and the four crates on crates.io; released-CLI dogfood green with the Turso handle; checkpoint-scoped handoff references (#1469) and the backup staging-archive fix (#1485) merged into it; `0.2.3` development bump |
 | 2026-12-09 | `v0.2.0` release and publish chain green (four crates on crates.io); released-CLI dogfood blocked — the published assets are redb-only |
 | 2026-11-24 | CLI `episode cleanup` & `episode view` summary, MCP `cleanup_episodes` & `get_episode` summary, `ResilientStorage` / `CachedTursoStorage` summary+cleanup parity, `StorageSynchronizer` summary sync, adaptive-discovery candidate window |
 | 2026-11-22 | Durable `EpisodeSummary` persistence and `EpisodeRetentionPolicy` cleanup across `do-memory-core`, `TursoStorage`, and `RedbStorage` (#1289) |

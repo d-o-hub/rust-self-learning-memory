@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it acquired a hosted runner, prints the rerun command, the `actions: write` it
   needs, and the prohibition on deleting or re-pushing the tag (LESSON-105).
 
+### Fixed
+- `config init` now refuses to overwrite a file created by a concurrent writer
+  and leaves dangling destination symlinks untouched (#1490).
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

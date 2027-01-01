@@ -18,10 +18,24 @@ allow-dirty = ["ci"]
 # once the tag is already public: dist 0.30.4 still defaults
 # `aarch64-apple-darwin` to `macos-14`, a label GitHub retired on 2026-11-02,
 # and the job was cancelled before a runner was assigned, so the tag published
-# nothing (LESSON-083). `macos-15` is the arm64 image, `macos-15-intel` the x64
-# one; check `actions/runner-images` before changing any of these.
+# nothing (LESSON-083). Check `actions/runner-images` before changing any of
+# these.
+#
+# `aarch64-apple-darwin` is built on the Intel image on purpose. Naming the arm64
+# image (`macos-15`) is correct in principle, but GitHub's hosted arm64 macOS pool
+# cannot reliably hand out a runner: jobs sit ~15 minutes and are cancelled
+# unacquired with "The job was not acquired by Runner of type hosted" plus the
+# arm64 capacity notice, and retrying only failed jobs often fails the same way.
+# That hit v0.2.2 twice before a fourth attempt was green, and the v0.2.2 release
+# shipped only by luck. dist passes `--target=aarch64-apple-darwin` on whatever
+# runner this maps to, so Apple clang cross-compiles the archive on the Intel
+# image; `release.yml` is generated from this file and needs no edit.
+#
+# Cross-compiled artifacts must be verified rather than assumed: after the next
+# tag, check the published archive with `lipo -archs`/`file` and re-run the CLI on
+# Apple silicon. Reverting this one line restores the native arm64 build.
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-15-intel"
 aarch64-unknown-linux-gnu = "ubuntu-22.04-arm"
 x86_64-apple-darwin = "macos-15-intel"
 x86_64-unknown-linux-gnu = "ubuntu-22.04"

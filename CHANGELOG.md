@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs, and the prohibition on deleting or re-pushing the tag (LESSON-105).
 
 ### Fixed
+- Interrupted local embedding downloads leave the active cache intact. Model files are validated before atomic publication, and load errors identify the artifact to repair (#1492).
 - `config init` now refuses to overwrite a file created by a concurrent writer
   and leaves dangling destination symlinks untouched (#1490).
 

@@ -1,0 +1,29 @@
+---
+name: Embedding cache
+"on":
+  pull_request:
+    paths:
+      - "memory-core/src/embeddings/**"
+      - "memory-core/Cargo.toml"
+      - ".github/workflows/embedding-cache.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cache:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test local model publication with loopback fixtures
+        run: >-
+          cargo test --locked -p do-memory-core --features local-embeddings --lib
+          -- embeddings::real_model:: invalid_cache_respects_fallback_policy

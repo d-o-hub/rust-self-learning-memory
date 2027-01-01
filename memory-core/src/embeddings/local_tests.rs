@@ -312,3 +312,30 @@ async fn test_production_warning_behavior() {
     assert_eq!(embedding1, embedding2);
     assert_eq!(embedding1.len(), 384);
 }
+
+#[cfg(feature = "local-embeddings")]
+#[tokio::test]
+async fn invalid_cache_respects_fallback_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.onnx");
+    std::fs::write(&path, b"truncated").unwrap();
+    std::fs::write(dir.path().join("broken_tokenizer.json"), b"{}").unwrap();
+
+    for allow in [false, true] {
+        let provider = LocalEmbeddingProvider {
+            config: LocalConfig::new("broken", 1).with_allow_mock_fallback(allow),
+            cache_dir: dir.path().to_owned(),
+            health: Arc::new(RwLock::new(EmbeddingHealth::Unavailable)),
+            model: Arc::new(RwLock::new(None)),
+        };
+        let result = provider.load_model().await;
+        if allow {
+            result.unwrap();
+            assert_eq!(provider.health_state().await, EmbeddingHealth::DegradedMock);
+        } else {
+            assert!(result.unwrap_err().to_string().contains("broken.onnx"));
+            assert_eq!(provider.health_state().await, EmbeddingHealth::Unavailable);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"truncated");
+    }
+}

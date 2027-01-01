@@ -21,7 +21,7 @@ mistral = ["reqwest"]
 # Enable all embedding providers
 embeddings-full = ["openai", "mistral"]
 # Enable local embedding models (requires model files)
-local-embeddings = ["ort", "tokenizers", "ndarray", "reqwest/stream"]
+local-embeddings = ["ort", "tokenizers", "ndarray", "reqwest/stream", "dep:tempfile"]
 # Enable hybrid search with FTS5
 hybrid_search = []
 # Enable proptest Arbitrary implementations for property testing
@@ -85,7 +85,8 @@ opentelemetry-otlp = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 
 # ONNX Runtime for local embeddings (optional)
-ort = { version = "2.0.0-rc.12", optional = true }
+tempfile = { workspace = true, optional = true }
+ort = { version = "2.0.0-rc.15", optional = true }
 
 # Tokenizers for local embeddings (optional)
 tokenizers = { version = "1.0.0", optional = true }

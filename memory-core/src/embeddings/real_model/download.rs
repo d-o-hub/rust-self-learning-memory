@@ -1,133 +1,69 @@
-//! Download utilities for embedding models
-//!
-//! Handles downloading model files from `HuggingFace` Hub.
+//! Stream model artifacts into private siblings and publish only usable files.
 
-#[cfg(feature = "local-embeddings")]
-use anyhow::Context;
-
-#[cfg(all(feature = "local-embeddings", feature = "reqwest"))]
+use anyhow::{Context, Result, ensure};
 use reqwest::Client;
+use std::path::Path;
+use tempfile::TempPath;
 
-/// Download model files from `HuggingFace` Hub
-///
-/// Downloads the required model files (.onnx, _tokenizer.json, _config.json)
-/// from `HuggingFace` Hub to the specified cache directory.
-///
-/// # Arguments
-///
-/// * `model_name` - The `HuggingFace` model name (e.g., "sentence-transformers/all-MiniLM-L6-v2")
-/// * `cache_dir` - The cache directory to store downloaded files
-///
-/// # Returns
-///
-/// Ok(()) on success, error otherwise
-///
-/// # Errors
-///
-/// Returns error if:
-/// - Network errors occur (after 3 retries)
-/// - Permission errors prevent file creation
-/// - Disk is full
-/// - Downloaded files are invalid
-#[cfg(all(feature = "local-embeddings", feature = "reqwest"))]
-pub async fn download_model(model_name: &str, cache_dir: &std::path::Path) -> anyhow::Result<()> {
-    tracing::info!("Starting model download from HuggingFace: {}", model_name);
-
-    // Sanitize model name for file paths
-    let sanitized_name = model_name.replace('/', "_");
-    let base_url = format!("https://huggingface.co/{model_name}/resolve/main");
-
-    // Files to download for the model
-    let files_to_download = vec![
-        format!("{sanitized_name}.onnx"),
-        format!("{sanitized_name}_tokenizer.json"),
-        format!("{sanitized_name}_config.json"),
-    ];
-
-    // Download each file
-    for filename in &files_to_download {
+/// Only transport failures are retried. A bad cache entry or backend failure
+/// must not trigger repeated downloads or overwrite a manual installation.
+pub(super) async fn load_artifact<T: Send + 'static>(
+    base_url: &str,
+    path: &Path,
+    load: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let filename = path
+        .file_name()
+        .context("Missing artifact name")?
+        .to_string_lossy();
+    let staged = if tokio::fs::try_exists(path).await? {
+        None
+    } else {
         let url = format!("{base_url}/{filename}");
-        let target_path = cache_dir.join(filename);
+        Some(
+            download_file_with_progress(&url, path)
+                .await
+                .with_context(|| format!("Failed to download {url} for {}", path.display()))?,
+        )
+    };
 
-        // Check if file already exists and is valid
-        if target_path.exists() {
-            let metadata = std::fs::metadata(&target_path).with_context(|| {
+    let target = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let source = staged.as_deref().unwrap_or(&target);
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let value = validate_downloaded_file(source, &name)
+            .and_then(|()| load(source))
+            .with_context(|| {
                 format!(
-                    "Failed to read metadata for existing file: {}",
-                    target_path.display()
+                    "Cannot load {}. Check the backend or replace this artifact",
+                    target.display()
                 )
             })?;
-
-            if metadata.len() > 0 {
-                tracing::info!(
-                    "File already exists and is valid: {} ({:.2} MB)",
-                    filename,
-                    metadata.len() as f64 / 1_048_576.0
-                );
-                continue;
-            }
-
-            tracing::warn!("File exists but is empty, will re-download: {}", filename);
+        if let Some(temp) = staged {
+            // Same-directory atomic replacement on Unix and Windows. On failure
+            // the error owns only this attempt's TempPath, never the destination.
+            temp.persist(&target)
+                .with_context(|| format!("Cannot publish {}", target.display()))?;
         }
-
-        tracing::info!("Downloading {} from {}", filename, url);
-
-        // Download with retry logic and progress reporting
-        download_file_with_progress(&url, &target_path).await?;
-
-        // Validate downloaded file
-        validate_downloaded_file(&target_path, filename)?;
-    }
-
-    tracing::info!("Successfully downloaded model: {}", model_name);
-    Ok(())
+        Ok(value)
+    })
+    .await?
 }
 
-/// Download a single file with progress reporting and retry logic
-#[cfg(all(feature = "local-embeddings", feature = "reqwest"))]
-async fn download_file_with_progress(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
-    use std::time::Duration;
-
-    let max_retries = 3;
-    let mut retry_count = 0;
-
-    while retry_count < max_retries {
+async fn download_file_with_progress(url: &str, path: &Path) -> Result<TempPath> {
+    for delay_ms in [200, 400] {
         match attempt_download(url, path).await {
-            Ok(()) => return Ok(()),
-            Err(e) if retry_count < max_retries - 1 => {
-                retry_count += 1;
-                let backoff_duration = Duration::from_millis(100 * 2_u64.pow(retry_count));
-                tracing::warn!(
-                    "Download attempt {} failed: {}. Retrying in {:?}...",
-                    retry_count + 1,
-                    e,
-                    backoff_duration
-                );
-                tokio::time::sleep(backoff_duration).await;
-
-                // Clean up partially downloaded file
-                if path.exists() {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-            Err(e) => {
-                // Clean up partially downloaded file
-                if path.exists() {
-                    let _ = std::fs::remove_file(path);
-                }
-                return Err(e);
+            Ok(temp) => return Ok(temp),
+            Err(error) => {
+                tracing::warn!(%error, delay_ms, "Retrying model download");
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
         }
     }
-
-    Err(anyhow::anyhow!(
-        "Failed to download file after {max_retries} retries"
-    ))
+    attempt_download(url, path).await
 }
 
-/// Attempt a single download attempt
-#[cfg(all(feature = "local-embeddings", feature = "reqwest"))]
-async fn attempt_download(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
+async fn attempt_download(url: &str, path: &Path) -> Result<TempPath> {
     use futures::StreamExt;
     use std::time::Duration;
     use tokio::io::{AsyncWriteExt, BufWriter};
@@ -143,29 +79,28 @@ async fn attempt_download(url: &str, path: &std::path::Path) -> anyhow::Result<(
         .await
         .with_context(|| format!("Failed to fetch URL: {url}"))?;
 
-    if !response.status().is_success() {
+    if response.status() != reqwest::StatusCode::OK {
         return Err(anyhow::anyhow!(
             "HTTP error downloading {url}: {}",
             response.status()
         ));
     }
 
-    let total_size = response.content_length().unwrap_or(0);
+    let expected = response.content_length();
+    let total_size = expected.unwrap_or(0);
     let mut downloaded = 0u64;
     let mut stream = response.bytes_stream();
 
-    // Create parent directory if it doesn't exist
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
-    }
-
-    let file = tokio::fs::File::create(path)
-        .await
-        .with_context(|| format!("Failed to create file: {}", path.display()))?;
-
-    let mut writer = BufWriter::new(file);
+    let parent = path.parent().context("Missing cache directory")?.to_owned();
+    tokio::fs::create_dir_all(&parent).await?;
+    let (file, temp) = tokio::task::spawn_blocking(move || {
+        tempfile::Builder::new()
+            .prefix(".download-")
+            .tempfile_in(parent)
+    })
+    .await??
+    .into_parts();
+    let mut writer = BufWriter::new(tokio::fs::File::from_std(file));
     let start_time = std::time::Instant::now();
 
     while let Some(chunk_result) = stream.next().await {
@@ -198,22 +133,15 @@ async fn attempt_download(url: &str, path: &std::path::Path) -> anyhow::Result<(
 
     writer.flush().await.context("Failed to flush file")?;
 
-    let elapsed = start_time.elapsed();
-    let speed = if elapsed.as_secs_f64() > 0.0 {
-        (downloaded as f64 / 1_048_576.0) / elapsed.as_secs_f64()
-    } else {
-        0.0
-    };
-
-    tracing::info!(
-        "Successfully downloaded {} bytes to {} in {:.2}s ({:.2} MB/s)",
-        downloaded,
-        path.display(),
-        elapsed.as_secs_f64(),
-        speed
-    );
-
-    Ok(())
+    drop(writer);
+    ensure!(downloaded > 0, "Empty response for {url}");
+    if let Some(length) = expected {
+        ensure!(
+            downloaded == length,
+            "Expected {length} bytes from {url}, received {downloaded}"
+        );
+    }
+    Ok(temp)
 }
 
 /// Validate that a downloaded file exists and is readable

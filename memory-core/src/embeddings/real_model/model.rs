@@ -10,10 +10,14 @@ use anyhow::Result;
 use anyhow::Context;
 
 #[cfg(feature = "local-embeddings")]
-use {ort::ep::CPU, ort::session::Session, tokenizers::Tokenizer};
+use {ort::environment::Environment, ort::ep::CPU, ort::session::Session, tokenizers::Tokenizer};
 
 #[cfg(all(feature = "local-embeddings", feature = "reqwest"))]
-use crate::embeddings::real_model::download::download_model;
+use crate::embeddings::real_model::download::load_artifact;
+
+// ORT permits only one environment per process, including concurrent loads.
+static ENVIRONMENT: std::sync::LazyLock<ort::Result<Environment>> =
+    std::sync::LazyLock::new(|| ort::init().build());
 
 /// Real embedding model using ONNX runtime
 #[cfg(feature = "local-embeddings")]
@@ -42,25 +46,26 @@ impl RealEmbeddingModel {
 
     /// Generate real embedding using ONNX model
     pub async fn generate_real_embedding(&self, text: &str) -> Result<Vec<f32>> {
-        // Tokenize the input text
-        let tokenizer = self.tokenizer.as_ref().context("Tokenizer not available")?;
-
-        let encoding = tokenizer
-            .encode(text, false)
-            .map_err(|e| anyhow::anyhow!("Failed to encode text: {e}"))?;
-
-        let input_ids: Vec<i64> = encoding.get_ids().iter().map(|&id| i64::from(id)).collect();
-        let attention_mask: Vec<i64> = encoding
-            .get_attention_mask()
-            .iter()
-            .map(|&mask| i64::from(mask))
-            .collect();
-
-        // Clone session Arc for the blocking task
+        let tokenizer = self.tokenizer.clone().context("Tokenizer not available")?;
+        let text = text.to_owned();
         let session = self.session.clone();
 
-        // Run inference in blocking context since ONNX is synchronous
+        // Both tokenization and ONNX inference wait synchronously.
         let embedding = tokio::task::spawn_blocking(move || {
+            let encodings = tokenizer
+                .encode(text.as_str(), &tokenizers::EncodeOptions::no_specials())
+                .wait()
+                .map_err(|e| anyhow::anyhow!("Failed to encode text: {e}"))?;
+
+            let encoding = encodings
+                .first()
+                .context("Tokenizer returned no encoding")?;
+            let input_ids: Vec<i64> = encoding.ids().iter().map(|&id| i64::from(id)).collect();
+            let attention_mask: Vec<i64> = encoding.attention_mask().map_or_else(
+                || vec![1; input_ids.len()],
+                |mask| mask.iter().map(|&m| i64::from(m)).collect(),
+            );
+
             // Prepare input tensors using ndarray
             let input_ids_array = ndarray::Array1::from_vec(input_ids).into_dyn();
             let attention_mask_array = ndarray::Array1::from_vec(attention_mask).into_dyn();
@@ -142,45 +147,52 @@ impl RealEmbeddingModel {
         config: &LocalConfig,
         cache_dir: &std::path::Path,
     ) -> Result<Self> {
-        // Model file paths
-        let model_name = &config.model_name;
-        let sanitized_name = model_name.replace('/', "_");
-        let model_path = cache_dir.join(format!("{sanitized_name}.onnx"));
-        let tokenizer_path = cache_dir.join(format!("{sanitized_name}_tokenizer.json"));
+        let base_url = format!("https://huggingface.co/{}/resolve/main", config.model_name);
+        Self::load_from(config, cache_dir, &base_url).await
+    }
 
-        // Check if model files exist
-        if !model_path.exists() || !tokenizer_path.exists() {
-            #[cfg(feature = "reqwest")]
-            {
-                tracing::info!(
-                    "Model files not found. Attempting automatic download from HuggingFace..."
-                );
+    async fn load_from(
+        config: &LocalConfig,
+        cache_dir: &std::path::Path,
+        base_url: &str,
+    ) -> Result<Self> {
+        let name = config.model_name.replace('/', "_");
+        let model_path = cache_dir.join(format!("{name}.onnx"));
+        let tokenizer_path = cache_dir.join(format!("{name}_tokenizer.json"));
+        // A manually installed pair is sufficient, even without a config file.
+        let missing = !tokio::fs::try_exists(&model_path).await?
+            || !tokio::fs::try_exists(&tokenizer_path).await?;
 
-                if let Err(e) = download_model(model_name, cache_dir).await {
-                    tracing::error!("Failed to download model: {}", e);
-                    return Err(anyhow::anyhow!(
-                        "Model files not found and automatic download failed: {e}\n\
-                         Manual download from https://huggingface.co/{model_name} required"
-                    ));
-                }
-
-                tracing::info!("Model download completed successfully");
-            }
-            // `local-embeddings` always enables `reqwest` (via `reqwest/stream`),
-            // so the manual-download fallback below is unreachable and removed.
+        let digest = config.expected_sha256.clone();
+        let limit = config.max_artifact_bytes;
+        let session = load_artifact(base_url, &model_path, move |path| {
+            crate::embeddings::config::verify_model_artifact(path, digest.as_deref(), limit)?;
+            let environment = ENVIRONMENT
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("Failed to initialize ONNX Runtime: {e}"))?;
+            Session::builder(environment)
+                .map_err(|e| anyhow::anyhow!("Failed to create session builder: {e}"))?
+                .with_execution_providers([CPU::default().build()])
+                .map_err(|e| anyhow::anyhow!("Failed to configure execution providers: {e}"))?
+                .commit_from_file(path)
+                .map_err(|e| anyhow::anyhow!("Failed to load ONNX model: {e}"))
+        })
+        .await?;
+        let tokenizer = load_artifact(base_url, &tokenizer_path, |path| {
+            tokenizers::from_file(path)
+                .map_err(|e| anyhow::anyhow!("Failed to load tokenizer: {e}"))
+        })
+        .await?;
+        if missing {
+            let config_path = cache_dir.join(format!("{name}_config.json"));
+            load_artifact(base_url, &config_path, |path| {
+                serde_json::from_reader::<_, serde_json::Map<String, serde_json::Value>>(
+                    std::fs::File::open(path)?,
+                )?;
+                Ok(())
+            })
+            .await?;
         }
-
-        // Load tokenizer
-        let tokenizer = Tokenizer::from_file(&tokenizer_path)
-            .map_err(|e| anyhow::anyhow!("Failed to load tokenizer: {e}"))?;
-
-        // Load ONNX session
-        let session = Session::builder()
-            .map_err(|e| anyhow::anyhow!("Failed to create session builder: {e}"))?
-            .with_execution_providers([CPU::default().build()])
-            .map_err(|e| anyhow::anyhow!("Failed to configure execution providers: {e}"))?
-            .commit_from_file(&model_path)
-            .map_err(|e| anyhow::anyhow!("Failed to load ONNX model: {e}"))?;
 
         tracing::info!(
             "Successfully loaded real ONNX model from {path}",
@@ -188,7 +200,7 @@ impl RealEmbeddingModel {
         );
 
         Ok(Self::new(
-            model_name.clone(),
+            config.model_name.clone(),
             config.embedding_dimension,
             tokenizer,
             session,
@@ -229,3 +241,7 @@ impl RealEmbeddingModel {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod cache_tests;

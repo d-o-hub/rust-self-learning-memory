@@ -139,7 +139,8 @@ impl LocalEmbeddingProvider {
                 }
                 Err(e) => {
                     tracing::warn!("Failed to load real embedding model: {}", e);
-                    self.install_mock_or_fail("real model load failure").await?;
+                    self.install_mock_or_fail(&format!("real model load failure: {e:#}"))
+                        .await?;
                 }
             }
         }

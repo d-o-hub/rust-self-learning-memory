@@ -1,6 +1,10 @@
 //! Loopback-only regression tests for cache publication.
-use super::*;
-use std::{fs, path::PathBuf, time::Duration};
+use super::{LocalConfig, RealEmbeddingModel, Result, load_artifact};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -8,6 +12,11 @@ use tokio::{
 };
 
 const WAIT: Duration = Duration::from_secs(15);
+
+// Runs on the blocking pool, as every `load_artifact` loader does.
+fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+    Ok(fs::read(path)?)
+}
 
 struct Server {
     listener: TcpListener,
@@ -48,7 +57,7 @@ impl Server {
 
     fn fetch(&self, path: PathBuf) -> tokio::task::JoinHandle<Result<Vec<u8>>> {
         let url = self.url.clone();
-        tokio::spawn(async move { load_artifact(&url, &path, |p| Ok(fs::read(p)?)).await })
+        tokio::spawn(async move { load_artifact(&url, &path, read_bytes).await })
     }
 }
 
@@ -65,7 +74,9 @@ async fn cancel_after_disk_write_then_restart() {
     timeout(WAIT, async {
         while !fs::read_dir(dir.path())
             .unwrap()
-            .any(|entry| entry.unwrap().metadata().unwrap().len() > 0)
+            // Windows directory entries can report a stale size while the
+            // file is still open, so query the file itself.
+            .any(|entry| fs::metadata(entry.unwrap().path()).unwrap().len() > 0)
         {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

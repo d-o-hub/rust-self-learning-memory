@@ -41,8 +41,11 @@ pub(super) async fn load_artifact<T: Send + 'static>(
             })?;
         if let Some(temp) = staged {
             // Same-directory atomic replacement on Unix and Windows. On failure
-            // the error owns only this attempt's TempPath, never the destination.
+            // only this attempt's TempPath is removed, never the destination.
+            // Drop the returned TempPath now, so the staged file is removed
+            // before the error reaches the caller.
             temp.persist(&target)
+                .map_err(|failed| failed.error)
                 .with_context(|| format!("Cannot publish {}", target.display()))?;
         }
         Ok(value)

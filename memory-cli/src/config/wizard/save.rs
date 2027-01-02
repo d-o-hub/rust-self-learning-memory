@@ -76,13 +76,9 @@ impl ConfigWizard {
             path
         ))?;
 
-        // Serialize configuration in the detected format
-        let content = format.serialize_content(config).with_context(|| {
-            format!(
-                "Failed to serialize configuration to {} format",
-                format.extension()
-            )
-        })?;
+        // Serialize configuration in the detected format.
+        // serialize_content already provides format-specific error context.
+        let content = format.serialize_content(config)?;
 
         // Ensure parent directory exists
         if let Some(parent) = Path::new(path).parent() {

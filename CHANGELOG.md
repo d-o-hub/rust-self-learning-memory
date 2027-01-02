@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails.
 
 ### Changed
+- The release matrix builds `aarch64-apple-darwin` on `macos-15-intel`, cross-compiling it
+  with Apple clang, instead of naming the arm64 image. GitHub's hosted arm64 macOS pool
+  cancelled that job unacquired on two of the four v0.2.2 attempts ("The job was not
+  acquired by Runner of type hosted" plus the arm64 capacity notice), so the release only
+  shipped on a lucky retry. dist passes `--target=aarch64-apple-darwin` on whatever runner
+  the target maps to, and `release.yml` is generated from this config, so the workflow file
+  does not change. Cross-compiled archives are verified with `lipo -archs` after the next
+  tag; reverting one line restores the native build.
 - `release-manager.sh ship` refuses a non-empty `## [Unreleased]` for the version being
   released (LESSON-104). cargo-dist renders the release notes from the version section
   alone, so a change merged after the release-preparation PR used to ship undocumented —

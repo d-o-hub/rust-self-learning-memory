@@ -71,16 +71,18 @@ impl ConfigWizard {
         println!("\n💾 Saving configuration...");
 
         let file_path = Path::new(path);
-        let format = detect_format(file_path).context(format!(
+        let format = detect_format(file_path).with_context(|| format!(
             "Unsupported config file format for '{}'. Supported formats: .toml, .json, .yaml, .yml",
             path
         ))?;
 
         // Serialize configuration in the detected format
-        let content = format.serialize_content(config).context(format!(
-            "Failed to serialize configuration to {} format",
-            format.extension()
-        ))?;
+        let content = format.serialize_content(config).with_context(|| {
+            format!(
+                "Failed to serialize configuration to {} format",
+                format.extension()
+            )
+        })?;
 
         // Ensure parent directory exists
         if let Some(parent) = Path::new(path).parent() {
